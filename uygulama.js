@@ -502,7 +502,8 @@ function baglan() {
         } catch { tost('Konum alınamadı — Ayarlar > Safari > Konum izni'); }
     });
     $('#tumDuraklar').addEventListener('click', () => {
-        const kalan = (gun?.rota?.duraklar || []).filter((d) => d.paketler.some((n) => paket(n)?.durum === 'bekliyor')).slice(0, 9).map((d) => paket(d.paketler[0]));
+        // Google Maps adresi: telefon TARAYICISINDA en çok 3 ara durak (belge, 12-18 ham HTML'den okundu; uygulamada 9) → 3 ara + hedef = 4 durak
+        const kalan = (gun?.rota?.duraklar || []).filter((d) => d.paketler.some((n) => paket(n)?.durum === 'bekliyor')).slice(0, 4).map((d) => paket(d.paketler[0]));
         if (!kalan.length) { tost('Bekleyen durak yok'); return; }
         const h = (p) => KESIN.has(p.konum?.kaynak) ? `${p.konum.lat.toFixed(6)},${p.konum.lng.toFixed(6)}` : hedefYazisi(p);
         const son = kalan.pop();
