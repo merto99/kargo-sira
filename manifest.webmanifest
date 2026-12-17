@@ -1,0 +1,16 @@
+{
+  "name": "Kargo Sırası",
+  "short_name": "Kargo Sırası",
+  "description": "Sabah kargo etiketlerinden en kısa dağıtım sırası.",
+  "lang": "tr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f2ef",
+  "theme_color": "#FF5722",
+  "icons": [
+    { "src": "simge-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "simge-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "simge-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

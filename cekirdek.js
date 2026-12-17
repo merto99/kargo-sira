@@ -1,0 +1,559 @@
+/* Kargo Sırası — çekirdek: etiket yazısını ayrıştırma · sokak sözlüğü · yol ağı · sıralama.
+   Tarayıcıda <script src="cekirdek.js"> (window.KargoCekirdek), Node'da require('./cekirdek.js').
+   GİZLİLİK: alıcının adı ve telefonu hiçbir alana yazılmaz — ham metin yalnız ayrıştırılırken okunur. */
+(function (kok) {
+'use strict';
+
+/* ---------- düzleme (araclar/osm-hazirla.py duz() ile BİREBİR) ---------- */
+const HARF = { ş: 's', ç: 'c', ğ: 'g', ı: 'i', ö: 'o', ü: 'u', â: 'a', î: 'i', û: 'u', ê: 'e',
+    Ş: 's', Ç: 'c', Ğ: 'g', I: 'i', İ: 'i', Ö: 'o', Ü: 'u', Â: 'a', Î: 'i', Û: 'u', Ê: 'e' };
+const ascii = s => String(s ?? '').replace(/[şçğıöüâîûêŞÇĞIİÖÜÂÎÛÊ]/g, c => HARF[c]).toLowerCase().replace(/̇/g, '');
+const duz = s => ascii(s).replace(/[^a-z0-9]+/g, ' ').trim();
+const hafif = s => ascii(s).replace(/\s+/g, ' ').trim();   // noktalama kalır (No:12/3 ayrımı için)
+
+const TURLER = [
+    ['sokak', ['sokagi', 'sokak', 'sok', 'sk']], ['cadde', ['caddesi', 'cadde', 'cad', 'cd']],
+    ['bulvar', ['bulvari', 'bulvar', 'bulv', 'blv', 'bul']], ['yol', ['yolu', 'yol']],
+    ['meydan', ['meydani', 'meydan']], ['cikmaz', ['cikmazi', 'cikmaz']], ['yokus', ['yokusu', 'yokus']],
+    ['kume', ['kume evleri', 'kume evler']], ['site', ['sitesi', 'site']], ['kordon', ['kordonu', 'kordon']],
+];
+const TUR_SOZ = {};
+for (const [tur, kel] of TURLER) for (const k of kel) if (!k.includes(' ')) TUR_SOZ[k] = tur;
+/* KARŞILAŞTIRMA BİÇİMİ: ad İÇİNDEKİ tür sözcükleri tek biçime ("Sanayi Caddesi 8. Sokak" ↔ etikette "Sanayi Cad. 8. Sk.") — 12-18 sözlük taraması */
+const KANON = {};
+const KISA = { sokak: 'sk', cadde: 'cd', bulvar: 'blv', yol: 'yl', meydan: 'myd', cikmaz: 'ckm', yokus: 'yks', site: 'st', kordon: 'krd', kume: 'km' };
+for (const [tur, kel] of TURLER) for (const k of kel) if (!k.includes(' ')) KANON[k] = KISA[tur];
+const kanon = (w) => w.map((x) => KANON[x] || x).join('');
+const MAH_SOZ = new Set(['mah', 'mahallesi', 'mahalesi', 'mahalle', 'mh']);
+/* OCR RAKAM KARIŞMASI (12-18 gürültü taraması %77): harfli sözcükte 1 ↔ l, 0 ↔ o ("Aslan1ar", "T0prak"). En az 2 harfli ve yalnız 0/1 rakamlı
+   sözcükte düzeltilir; yalnız rakam ("1064", "505 2") ve kapı numarası ("12a" — tek harf) dokunulmaz. */
+const ocrDuz = (w) => (/[a-z].*[a-z]/.test(w) && /\d/.test(w) && !/[2-9]/.test(w)) ? w.replace(/1/g, 'l').replace(/0/g, 'o') : w;
+function ayir(ad) {
+    const d = duz(ad);
+    for (const [tur, kel] of TURLER) for (const k of kel) if (d.endsWith(' ' + k)) return [d.slice(0, -k.length - 1).trim(), tur];
+    return [d, ''];
+}
+
+/* ---------- küçük araçlar ---------- */
+function lev(a, b, sinir = 99) {
+    if (a === b) return 0;
+    if (Math.abs(a.length - b.length) > sinir) return sinir + 1;
+    let onc = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+        const sat = [i]; let enAz = i;
+        for (let j = 1; j <= b.length; j++) {
+            sat[j] = Math.min(onc[j] + 1, sat[j - 1] + 1, onc[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+            if (sat[j] < enAz) enAz = sat[j];
+        }
+        if (enAz > sinir) return sinir + 1;
+        onc = sat;
+    }
+    return onc[b.length];
+}
+const rakamlar = s => (s.match(/\d+/g) || []).join(' ');
+function benzerlik(a, b) {   // boşluksuz düzlenmiş iki ad; rakamlar BİREBİR tutmalı ("2334" ≠ "2335")
+    if (rakamlar(a) !== rakamlar(b)) return 0;
+    const L = Math.max(a.length, b.length);
+    if (!L) return 0;
+    return 1 - lev(a, b, Math.ceil(L * 0.3)) / L;
+}
+function metreXY(lat) { return [111320 * Math.cos(lat * Math.PI / 180), 110540]; }
+function mesafe(a, b) { const [kx, ky] = metreXY((a.lat + b.lat) / 2); return Math.hypot((a.lng - b.lng) * kx, (a.lat - b.lat) * ky); }
+function tohumluRastgele(t) { return () => { t |= 0; t = (t + 0x6D2B79F5) | 0; let x = Math.imul(t ^ (t >>> 15), 1 | t); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; }; }
+
+/* ---------- etiket yazısını paketlere bölme ---------- */
+// Kestirme her fotoğrafın yazısının önüne "### PAKET n ###" koyar. Yoksa "-----" / boş satır öbekleri denenir.
+function paketlereBol(metin) {
+    const t = String(metin || '').replace(/\r/g, '');
+    const kalip = /^[ \t]*#{2,}[ \t]*PAKET[ \t]*(\d+)[ \t]*#{2,}[ \t]*$/gmi;
+    const bas = [...t.matchAll(kalip)];
+    if (bas.length) {
+        return bas.map((m, i) => ({ no: Number(m[1]), metin: t.slice(m.index + m[0].length, i + 1 < bas.length ? bas[i + 1].index : t.length).trim() }))
+            .filter(p => p.metin);
+    }
+    const parca = t.split(/\n[ \t]*(?:-{3,}|={3,}|_{3,})[ \t]*\n|\n[ \t]*\n[ \t]*\n/).map(x => x.trim()).filter(Boolean);
+    return parca.map((m, i) => ({ no: i + 1, metin: m }));
+}
+
+/* ---------- bir etiketin adresini ayrıştırma ---------- */
+const GONDEREN_RE = /\b(gonderici|gonderen|gonderi sahibi|sender|shipper|satici)\b|^from\s*:/;
+const ALICI_RE = /\b(alici|teslim alacak|receiver|consignee|recipient)\b|^to\s*:/;
+/* BAŞKA İL (gönderici satırı): YALNIZ 80 il adı (Aydın hariç), YALNIZ adresin SONUNDA ya da "/" ardından ("Esenyurt/İSTANBUL").
+   12-18 sınaması: ilçe adlı süzgeç "Meram Sitesi"ni (Kadınlar Denizi) Konya'nın Meram'ı sanıp alıcı satırını atıyordu; "Selçuk Caddesi",
+   "İzmir Caddesi", "Söke Caddesi" de aynı tuzağa düşerdi. */
+const IL = new Set(('adana adiyaman afyonkarahisar afyon agri amasya ankara antalya artvin balikesir bilecik bingol bitlis bolu burdur bursa canakkale ' +
+    'cankiri corum denizli diyarbakir edirne elazig erzincan erzurum eskisehir gaziantep giresun gumushane hakkari hatay isparta mersin icel istanbul ' +
+    'izmir kars kastamonu kayseri kirklareli kirsehir kocaeli konya kutahya malatya manisa kahramanmaras mardin mugla mus nevsehir nigde ordu rize ' +
+    'sakarya samsun siirt sinop sivas tekirdag tokat trabzon tunceli sanliurfa usak van yozgat zonguldak aksaray bayburt karaman kirikkale batman ' +
+    'sirnak bartin ardahan igdir yalova karabuk kilis osmaniye duzce').split(' '));
+function ilDisiSatir(s) {
+    const d = duz(s);
+    if (/\bkusadasi\b/.test(d)) return false;
+    const w = d.split(' ').filter((x) => x && !/^\d+$/.test(x) && x !== 'turkiye' && x !== 'tr');
+    if (w.length && IL.has(w[w.length - 1])) return true;
+    for (const m of hafif(s).matchAll(/\/\s*([a-z]+)/g)) if (IL.has(m[1])) return true;
+    return false;
+}
+const ADRES_IPUCU = /\b(mah|mahallesi|mahalle|mh|no|sok|sokak|sokagi|sk|cad|cadde|caddesi|cd|blv|bulvar|bulvari|kusadasi|aydin|site|sitesi|apt|apartmani|kat|daire|kapi|blok|yolu|evleri)\b|\d/;
+const GUCLU_IPUCU = /\b(mah|mahallesi|mahalle|mh|no|sok|sokak|sokagi|sk|cad|cadde|caddesi|cd|blv|bulvar|bulvari|kusadasi|site|sitesi|apt|apartmani|kat|daire|kapi|blok|yolu|evleri)\b/;
+const TEL_SATIR = /\b(tel|telefon|gsm|cep|phone)\b/;
+const TELEFON_RE = /(?:\+?\s*9\s*0[\s-]*)?\(?0?\s*[2-5]\d{2}\)?[\s-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}\b/g;
+const YOL_RE = /((?:[a-z0-9]+ ){0,4}[a-z0-9]+) (sokagi|sokak|sok|sk|caddesi|cadde|cad|cd|bulvari|bulvar|bulv|blv|bul|yolu|meydani|meydan|cikmazi|cikmaz|yokusu|yokus)\b/g;
+const MAH_RE = /((?:[a-z0-9]+ ){0,2}[a-z0-9]+) (?:mahallesi|mahalesi|mahalle|mah|mh)\b/g;
+const KES_SOZ = new Set(['mah', 'mahallesi', 'mahalesi', 'mahalle', 'mh', 'kusadasi', 'aydin', 'adres', 'alici', 'adresi', 'no', 'tel', 'turkiye']);
+
+function satirlariSec(metin) {
+    const sat = String(metin || '').split('\n').map(s => s.trim()).filter(Boolean);
+    let blok = '';
+    const isaretli = sat.map(s => {
+        const h = hafif(s);
+        if (GONDEREN_RE.test(h)) blok = 'gonderen'; else if (ALICI_RE.test(h)) blok = 'alici';
+        return { s, d: duz(s), blok };
+    });
+    let aday = isaretli.filter(x => x.blok === 'alici');
+    if (!aday.length) aday = isaretli.filter(x => x.blok !== 'gonderen');
+    /* 12-18 gizlilik sınaması: rakam tek başına ipucu sayılınca "ALICI: Ad Soyad 8" ve "Tel: …" satırları da adres sanılıyordu. "ALICI" satırı
+       ancak GÜÇLÜ ipucuyla (mah / sok / cad / no …) adres; telefon satırı hiç. */
+    return aday.filter(x => !ilDisiSatir(x.s) && !TEL_SATIR.test(x.d) && (GUCLU_IPUCU.test(x.d) || (/\d/.test(x.d) && !ALICI_RE.test(hafif(x.s)))));
+}
+
+// Düzlenmiş bir parçanın asıl (Türkçe harfli) karşılığı: sözcük sözcük hizalama.
+function asilParca(asil, parcaDuz) {
+    const kel = asil.split(/\s+/).filter(Boolean);
+    const hedef = parcaDuz.split(' ');
+    const norm = kel.map(k => duz(k));
+    for (let i = 0; i < kel.length; i++) {
+        let j = i, h = 0, alinan = [];
+        while (j < kel.length && h < hedef.length) {
+            const parcalar = norm[j] ? norm[j].split(' ') : [];
+            if (!parcalar.length) { j++; continue; }
+            if (parcalar.every((p, x) => hedef[h + x] === p)) { alinan.push(kel[j]); h += parcalar.length; j++; } else break;
+        }
+        if (h === hedef.length) return alinan.join(' ').replace(/[,;]+$/, '');
+    }
+    return parcaDuz.replace(/\b\w/g, c => c.toUpperCase());
+}
+
+function etiketCoz(metin) {
+    const satir = satirlariSec(metin);
+    const asil = satir.map(x => x.s).join(' , ').replace(TELEFON_RE, ' ');
+    let H = hafif(asil).replace(TELEFON_RE, ' ').replace(/([a-z])(n[o0])\s*([:.])/g, '$1 $2$3');   // "YoluNo:17" → "Yolu No:17" (bitişik OCR)
+    const sonuc = { mahalle: null, sokaklar: [], kapi: null, kapiHarf: '', daire: null, kat: null, blok: null, site: null, apt: null, uyari: [] };
+    // iç kapı (daire) önce: "İç Kapı No: 3" kapı no sanılmasın
+    H = H.replace(/\bic\s*kapi\s*n[o0]\s*[:.]?\s*(\d{1,3})/g, (_, d) => { sonuc.daire = Number(d); return ' '; });
+    const dis = H.match(/\b(?:dis\s*kapi\s*n[o0]|n[o0]|numara|kapi\s*n[o0])\s*[:.]?\s*(\d{1,4})(?:\s*[-/]?\s*([a-h])(?![a-z:.\d]))?(?:\s*\/\s*(\d{1,3}))?/);
+    if (dis) {
+        sonuc.kapi = Number(dis[1]); sonuc.kapiHarf = (dis[2] || '').toUpperCase();
+        if (dis[3] && sonuc.daire == null) sonuc.daire = Number(dis[3]);
+    }
+    const dai = H.match(/\b(?:daire|d)\s*[:.]\s*(\d{1,3})\b|\bdaire\s*(\d{1,3})\b/);
+    if (dai && sonuc.daire == null) sonuc.daire = Number(dai[1] || dai[2]);
+    const kat = H.match(/\bkat\s*[:.]?\s*(-?\d{1,2})\b/);
+    if (kat) sonuc.kat = Number(kat[1]);
+    const A = duz(H).split(' ').map(ocrDuz).join(' ');
+    const blok = A.match(/\b([a-z0-9]{1,2}) blok\b|\bblok ([a-z0-9]{1,2})\b/);
+    if (blok) sonuc.blok = (blok[1] || blok[2]).toUpperCase();
+    // mahalle: "X Mah." kalıbı (1–3 sözcük)
+    for (const m of A.matchAll(MAH_RE)) sonuc._mahAday = (sonuc._mahAday || []).concat([m[1].split(' ')]);
+    /* YOLLAR (12-18 sözlük taraması %87 → yeniden): her YOL türü sözcüğü (sk, cad, blv, yolu …) için önündeki en çok 7 sözcük aday; YALNIZ
+       mahalle işaretinden kesilir. Ad içindeki yer / tür sözcükleri korunur ("Aydın Bulvarı", "Kuşadası - Selçuk Yolu", "Deniz Yolu Cd.",
+       "Sanayi Caddesi 8. Sokak", "Meram Sitesi 1. Sokak"); baştaki fazlalığı sokakEsle'nin "en uzun son ek" araması eler. */
+    const T = A.split(' ');
+    let mahSon = -1;
+    T.forEach((x, i) => {
+        if (MAH_SOZ.has(x)) { mahSon = i; return; }
+        const tur = TUR_SOZ[x];
+        if (!tur || tur === 'site' || i === 0) return;
+        const w = T.slice(Math.max(mahSon + 1, i - 7), i);
+        if (w.length) sonuc.sokaklar.push({ kelime: w, tur, ti: i });
+    });
+    sonuc._noIdx = T.findIndex((x, i) => (x === 'no' || x === 'n0' || x === 'numara') && /^\d/.test(T[i + 1] || ''));
+    // site / apartman adı
+    const site = A.match(/((?:[a-z0-9]+ ){0,3}[a-z0-9]+) (sitesi|site|evleri|konutlari|rezidans|residence|residance)\b/);
+    if (site) { const w = site[1].split(' '); let k = -1; w.forEach((x, i) => { if (KES_SOZ.has(x) || TUR_SOZ[x]) k = i; }); if (w.slice(k + 1).length) sonuc.site = asilParca(asil, w.slice(k + 1).join(' ') + ' ' + site[2]); }
+    const apt = A.match(/((?:[a-z0-9]+ ){0,3}[a-z0-9]+) (apartmani|apartman|apt)\b/);
+    if (apt) { const w = apt[1].split(' '); let k = -1; w.forEach((x, i) => { if (KES_SOZ.has(x) || TUR_SOZ[x] || x === 'no') k = i; }); if (w.slice(k + 1).length) sonuc.apt = asilParca(asil, w.slice(k + 1).join(' ') + ' ' + apt[2]); }
+    // kapı no tür sözcüğünden hemen sonra yazılmışsa ("Atatürk Blv. 12/3")
+    if (sonuc.kapi == null && sonuc.sokaklar.length) {
+        const s = sonuc.sokaklar[sonuc.sokaklar.length - 1];
+        if (/^\d{1,4}$/.test(T[s.ti + 1] || '')) sonuc.kapi = Number(T[s.ti + 1]);
+    }
+    sonuc._A = A; sonuc._asil = asil;
+    // kargo (takip) numarası: TÜM metinde en uzun 10–20 haneli rakam dizisi, telefon kalıbı hariç
+    const tum = String(metin || '');
+    let takip = '';
+    for (const m of tum.matchAll(/\d[\d ]{8,26}\d/g)) {
+        const r = m[0].replace(/ /g, '');
+        if (r.length < 10 || r.length > 20) continue;
+        if (/^(90)?0?5\d{9}$/.test(r) || /^0?[2-4]\d{9}$/.test(r)) continue;
+        if (r.length > takip.length) takip = r;
+    }
+    const harfli = tum.match(/\b[A-Z]{2,4}\d{8,18}\b/);
+    if (!takip && harfli) takip = harfli[0];
+    sonuc.takipSon = takip ? takip.slice(-4) : '';
+    if (!satir.length) sonuc.uyari.push('adres satırı bulunamadı');
+    return sonuc;
+}
+
+/* ---------- sözlük (sokak.json) ---------- */
+function sozlukKur(veri) {
+    const mahalleler = veri.mahalleler.map(m => ({ ...m, kb: m.k.replace(/ /g, '') }));
+    const sokaklar = veri.sokaklar.map((s, i) => ({ ...s, i, kb: kanon(s.k.split(' ')) }));
+    return { mahalleler, sokaklar, tarih: veri.tarih };
+}
+function mahalleEsle(soz, adaylar, A) {
+    let enIyi = null;
+    for (const w of adaylar || []) {
+        for (let n = Math.min(3, w.length); n >= 1; n--) {
+            const c = w.slice(-n).join('');
+            for (const m of soz.mahalleler) {
+                const b = benzerlik(c, m.kb);
+                if (b >= (c.length >= 6 ? 0.82 : 1) && (!enIyi || b > enIyi.b)) enIyi = { m, b };
+            }
+        }
+    }
+    if (enIyi) return enIyi.m;
+    // "Mah." yazılmamış: bilinen mahalle adı geçiyor ve ardından yol türü sözcüğü gelmiyor
+    for (const m of [...soz.mahalleler].sort((a, b) => b.k.length - a.k.length)) {
+        const r = new RegExp(`\\b${m.k.replace(/ /g, ' ?')}\\b(?! (?:sokagi|sokak|sok|sk|caddesi|cadde|cad|cd|bulvari|bulvar|blv|yolu))`);
+        if (r.test(A || '')) return m;
+    }
+    return null;
+}
+function sokakEsle(soz, kelime, tur, mahalle) {
+    const sonuclar = [];
+    for (let n = kelime.length; n >= 1; n--) {
+        const c = kanon(kelime.slice(-n));
+        if (c.length < 2 && !/^\d+$/.test(c)) continue;   // "1. Sokak": tek haneli numara da aday
+        for (const s of soz.sokaklar) {
+            let b = benzerlik(c, s.kb);
+            if (b < 0.78) continue;
+            if (tur && s.t) b += tur === s.t ? 0.05 : -0.06;
+            if (mahalle) b += s.m.includes(mahalle.i) ? (s.m[0] === mahalle.i ? 0.1 : 0.06) : -0.15;
+            sonuclar.push({ s, b, n });
+        }
+        if (sonuclar.some(x => x.b >= 0.95)) break;   // uzun ad tam tuttuysa kısa son ekleri deneme
+    }
+    sonuclar.sort((x, y) => y.b - x.b);
+    return sonuclar;
+}
+function etiketiSozlukle(soz, p) {
+    const mahalle = mahalleEsle(soz, p._mahAday, p._A);
+    if (mahalle) mahalle.i = soz.mahalleler.indexOf(mahalle);
+    let sokak = null, sokakAd = null, tur = '';
+    // kapı numarasına en yakın (en son yazılan) yol önce: "Mah. Cadde Sokak No" düzeninde kapı sokağa aittir
+    // aday sırası: kapı numarasından ("no") ÖNCE gelen yollar sondan başa, sonra kalanlar — kapı, no'dan hemen önceki yola aittir
+    const sira = [...p.sokaklar].sort((a, b) => ((p._noIdx >= 0 && a.ti > p._noIdx) - (p._noIdx >= 0 && b.ti > p._noIdx)) || b.ti - a.ti);
+    for (const y of sira) {
+        const s = sokakEsle(soz, y.kelime, y.tur, mahalle);
+        if (s.length && s[0].b >= 0.82) { sokak = s[0].s; sokakAd = sokak.ad; tur = y.tur; break; }
+        if (!sokakAd) { sokakAd = asilParca(p._asil, y.kelime.join(' ') + ' ' + ({ sokak: 'sk', cadde: 'cad', bulvar: 'blv', yol: 'yolu', meydan: 'meydani', cikmaz: 'cikmazi', yokus: 'yokusu' }[y.tur] || '')); tur = y.tur; }
+    }
+    return { mahalle, sokak, sokakAd, tur };
+}
+
+// Sokak üzerinde kapı numarasının yeri: OSM kapı noktaları TUTARLIYSA doğrusal ara değer, değilse sokağın orta noktası.
+function sokakKonumu(s, kapi) {
+    const orta = { lat: s.o[0] / 1e5, lng: s.o[1] / 1e5, kaynak: 'sokak' };
+    if (kapi == null || !s.kn || s.kn.length < 2) return orta;
+    const kn = s.kn.filter((x, i, d) => d.findIndex(y => y[0] === x[0]) === i);
+    if (kn.length < 2) return orta;
+    let uyan = 0, cift = 0; const egim = [];
+    for (let i = 0; i < kn.length; i++) for (let j = i + 1; j < kn.length; j++) {
+        const dn = kn[j][0] - kn[i][0], dt = kn[j][1] - kn[i][1];
+        if (!dn) continue;
+        cift++; egim.push(dt / dn);
+        if (Math.sign(dt) === Math.sign(dn)) uyan++;
+    }
+    const oran = cift ? uyan / cift : 0;
+    if (cift < 1 || (oran > 0.2 && oran < 0.8) || (cift >= 3 && Math.min(oran, 1 - oran) > 0.15)) return orta;   // çelişkili numaralama
+    egim.sort((a, b) => a - b);
+    const b = egim[egim.length >> 1];
+    const a = kn.map(x => x[1] - b * x[0]).sort((x, y) => x - y)[kn.length >> 1];
+    const [la0, lo0, ux, uy, L] = s.ax;
+    const t = Math.max(0, Math.min(L, a + b * kapi));
+    const [kx, ky] = metreXY(la0);
+    return { lat: la0 + (uy * t) / ky, lng: lo0 + (ux * t) / kx, kaynak: 'sokak-no' };
+}
+
+/* ---------- yol ağı (yol.json) ---------- */
+function agKur(yol) {
+    const nV = yol.v.length >> 1, nE = (yol.k.length / 5) | 0;
+    const vLat = new Float64Array(nV), vLng = new Float64Array(nV);
+    for (let i = 0; i < nV; i++) { vLat[i] = yol.v[2 * i] / 1e5; vLng[i] = yol.v[2 * i + 1] / 1e5; }
+    const eU = new Int32Array(nE), eV = new Int32Array(nE), eUz = new Float64Array(nE), eSu = new Float64Array(nE), eTek = new Uint8Array(nE);
+    const gBas = new Int32Array(nE + 1);
+    let top = 0;
+    for (let e = 0; e < nE; e++) { gBas[e] = top; top += 2 + (yol.g[e].length >> 1); }
+    gBas[nE] = top;
+    const gLat = new Float64Array(top), gLng = new Float64Array(top);
+    const derece = new Int32Array(nV);
+    for (let e = 0; e < nE; e++) {
+        const u = yol.k[5 * e], v = yol.k[5 * e + 1];
+        eU[e] = u; eV[e] = v; eUz[e] = yol.k[5 * e + 2] / 10; eSu[e] = yol.k[5 * e + 3] / 10; eTek[e] = yol.k[5 * e + 4];
+        let p = gBas[e], la = yol.v[2 * u], lo = yol.v[2 * u + 1];
+        gLat[p] = la / 1e5; gLng[p] = lo / 1e5; p++;
+        const g = yol.g[e];
+        for (let j = 0; j < g.length; j += 2) { la += g[j]; lo += g[j + 1]; gLat[p] = la / 1e5; gLng[p] = lo / 1e5; p++; }
+        gLat[p] = vLat[v]; gLng[p] = vLng[v];
+        derece[u]++; if (!eTek[e]) derece[v]++;
+    }
+    const kBas = new Int32Array(nV + 1);
+    for (let i = 0; i < nV; i++) kBas[i + 1] = kBas[i] + derece[i];
+    const kHedef = new Int32Array(kBas[nV]), kKenar = new Int32Array(kBas[nV]);
+    const dol = kBas.slice(0, nV);
+    for (let e = 0; e < nE; e++) {
+        kHedef[dol[eU[e]]] = eV[e]; kKenar[dol[eU[e]]++] = e;
+        if (!eTek[e]) { kHedef[dol[eV[e]]] = eU[e]; kKenar[dol[eV[e]]++] = e; }
+    }
+    /* EN BÜYÜK GÜÇLÜ BAĞLI BİLEŞEN (Tarjan, yinelemeli): OSM'de ana ağa bağlanmayan parçalar var (otopark içi, özel yol, tek yön hatası).
+       Durak oraya yaslanırsa süre SONSUZ olur ve sıralama çöker (sınama 12-18: rastgele noktada RangeError). Yaslanma yalnız ana bileşene. */
+    const sira = new Int32Array(nV).fill(-1), dusuk = new Int32Array(nV), yiginda = new Uint8Array(nV), bilesen = new Int32Array(nV).fill(-1);
+    const Y = [], cagri = [];
+    let sayac = 0, bSay = 0;
+    for (let s = 0; s < nV; s++) {
+        if (sira[s] !== -1) continue;
+        sira[s] = dusuk[s] = sayac++; Y.push(s); yiginda[s] = 1; cagri.push(s, kBas[s]);
+        while (cagri.length) {
+            const v = cagri[cagri.length - 2], p = cagri[cagri.length - 1];
+            if (p < kBas[v + 1]) {
+                cagri[cagri.length - 1] = p + 1;
+                const w = kHedef[p];
+                if (sira[w] === -1) { sira[w] = dusuk[w] = sayac++; Y.push(w); yiginda[w] = 1; cagri.push(w, kBas[w]); }
+                else if (yiginda[w] && sira[w] < dusuk[v]) dusuk[v] = sira[w];
+            } else {
+                cagri.length -= 2;
+                if (cagri.length) { const u = cagri[cagri.length - 2]; if (dusuk[v] < dusuk[u]) dusuk[u] = dusuk[v]; }
+                if (dusuk[v] === sira[v]) { let w; do { w = Y.pop(); yiginda[w] = 0; bilesen[w] = bSay; } while (w !== v); bSay++; }
+            }
+        }
+    }
+    const boy = new Int32Array(bSay);
+    for (let i = 0; i < nV; i++) boy[bilesen[i]]++;
+    let ana = 0;
+    for (let b = 1; b < bSay; b++) if (boy[b] > boy[ana]) ana = b;
+    const anaKenar = new Uint8Array(nE);
+    for (let e = 0; e < nE; e++) anaKenar[e] = bilesen[eU[e]] === ana && bilesen[eV[e]] === ana ? 1 : 0;
+    // ızgara dizini (~0.002° hücre): yaslanma aramasında yalnız yakın kenarlar (yalnız ana bileşen)
+    const H = 0.002, izgara = new Map();
+    for (let e = 0; e < nE; e++) {
+        if (!anaKenar[e]) continue;
+        let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity;
+        for (let p = gBas[e]; p < gBas[e + 1]; p++) { a = Math.min(a, gLat[p]); b = Math.max(b, gLat[p]); c = Math.min(c, gLng[p]); d = Math.max(d, gLng[p]); }
+        for (let i = Math.floor(a / H); i <= Math.floor(b / H); i++) for (let j = Math.floor(c / H); j <= Math.floor(d / H); j++) {
+            const k = i * 100000 + j; let l = izgara.get(k); if (!l) izgara.set(k, l = []); l.push(e);
+        }
+    }
+    return { nV, nE, vLat, vLng, eU, eV, eUz, eSu, eTek, gBas, gLat, gLng, kBas, kHedef, kKenar, izgara, H, anaKenar, anaBoy: boy[ana], bilesenSayisi: bSay };
+}
+
+// Noktayı en yakın araç yoluna yasla: { e, f (kenar boyunca oran), d (m), lat, lng }. izinli: yalnız bu kenarlar (sokağın kendi kenarları).
+function yaslan(ag, lat, lng, izinli) {
+    const [kx, ky] = metreXY(lat);
+    let enIyi = null;
+    const dene = (e) => {
+        let boy = 0, enAz = Infinity, enBoy = 0, eLat = 0, eLng = 0;
+        const parcaBoy = [];
+        for (let p = ag.gBas[e]; p < ag.gBas[e + 1] - 1; p++) {
+            const ax = (ag.gLng[p] - lng) * kx, ay = (ag.gLat[p] - lat) * ky, bx = (ag.gLng[p + 1] - lng) * kx, by = (ag.gLat[p + 1] - lat) * ky;
+            const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+            let t = L2 ? -(ax * dx + ay * dy) / L2 : 0; t = Math.max(0, Math.min(1, t));
+            const px = ax + t * dx, py = ay + t * dy, d = Math.hypot(px, py), L = Math.sqrt(L2);
+            if (d < enAz) { enAz = d; enBoy = boy + t * L; eLat = lat + py / ky; eLng = lng + px / kx; }
+            boy += L; parcaBoy.push(L);
+        }
+        if (!enIyi || enAz < enIyi.d) enIyi = { e, f: boy ? enBoy / boy : 0, d: enAz, lat: eLat, lng: eLng };
+    };
+    const kendi = (izinli || []).filter((e) => ag.anaKenar[e]);
+    if (kendi.length) { for (const e of kendi) dene(e); return enIyi; }   // sokağın kendi kenarı ana ağdaysa; yoksa en yakın ana ağ kenarı
+    const i0 = Math.floor(lat / ag.H), j0 = Math.floor(lng / ag.H), goruldu = new Set();
+    for (let r = 0; r <= 12; r++) {
+        for (let i = i0 - r; i <= i0 + r; i++) for (let j = j0 - r; j <= j0 + r; j++) {
+            if (Math.max(Math.abs(i - i0), Math.abs(j - j0)) !== r) continue;
+            for (const e of ag.izgara.get(i * 100000 + j) || []) if (!goruldu.has(e)) { goruldu.add(e); dene(e); }
+        }
+        if (enIyi && enIyi.d < (r) * ag.H * 0.9 * ky) break;   // bir halka ötesi bundan yakın olamaz
+    }
+    return enIyi;
+}
+
+/* ---------- en kısa süre (Dijkstra, hedefler bitince durur) ---------- */
+function yigin(n) {
+    const anahtar = new Float64Array(n), deger = new Int32Array(n); let boy = 0;
+    return {
+        get boy() { return boy; }, temizle() { boy = 0; },
+        it(k, v) { let i = boy++; while (i > 0) { const u = (i - 1) >> 1; if (anahtar[u] <= k) break; anahtar[i] = anahtar[u]; deger[i] = deger[u]; i = u; } anahtar[i] = k; deger[i] = v; },
+        al() {
+            const v = deger[0], k = anahtar[0]; const sk = anahtar[--boy], sv = deger[boy]; let i = 0;
+            while (true) { let c = 2 * i + 1; if (c >= boy) break; if (c + 1 < boy && anahtar[c + 1] < anahtar[c]) c++; if (anahtar[c] >= sk) break; anahtar[i] = anahtar[c]; deger[i] = deger[c]; i = c; }
+            anahtar[i] = sk; deger[i] = sv; return [k, v];
+        },
+    };
+}
+/* YÜRÜME PAYI (12-18 arayüz sınaması): tek yönlü sokakta durağa 25 m'den yakın kavşağa / kapıya GERİ yönde yürünebilir (park et + yürü,
+   1,3 m/sn). Yoksa kavşakta (tek yönlü kenarın başında) duran kurye o kenarın tamamını gitmek zorunda sayılıyordu; 20 m gerideki kapı için
+   mahalle dolanılıyordu. */
+const YURU_M = 25, YURU_HIZ = 1.3;
+function matrisKur(ag, noktalar) {
+    // noktalar: yaslanmış [{e,f}] (0 = çıkış). Döner: süre (sn) ve mesafe (m) matrisleri, düz Float64Array (n×n).
+    const n = noktalar.length, S = new Float64Array(n * n), M = new Float64Array(n * n);
+    const dist = new Float64Array(ag.nV).fill(Infinity), uz = new Float64Array(ag.nV), bitti = new Uint8Array(ag.nV);
+    const Y = yigin(Math.max(16, ag.kHedef.length + 4));
+    const hedefKose = new Map();
+    for (const t of noktalar) { for (const x of [ag.eU[t.e], ag.eV[t.e]]) hedefKose.set(x, 1); }
+    const degen = [];
+    for (let a = 0; a < n; a++) {
+        const s = noktalar[a];
+        for (const x of degen) { dist[x] = Infinity; uz[x] = 0; bitti[x] = 0; }
+        degen.length = 0; Y.temizle();
+        const ac = (x, su, m) => { if (su < dist[x]) { if (dist[x] === Infinity) degen.push(x); dist[x] = su; uz[x] = m; Y.it(su, x); } };
+        const e0 = s.e;
+        ac(ag.eV[e0], (1 - s.f) * ag.eSu[e0], (1 - s.f) * ag.eUz[e0]);
+        if (!ag.eTek[e0]) ac(ag.eU[e0], s.f * ag.eSu[e0], s.f * ag.eUz[e0]);
+        else if (s.f * ag.eUz[e0] <= YURU_M) ac(ag.eU[e0], (s.f * ag.eUz[e0]) / YURU_HIZ, s.f * ag.eUz[e0]);   // tek yönde geri: yürüyerek
+        let kalan = hedefKose.size;
+        while (Y.boy && kalan) {
+            const [k, x] = Y.al();
+            if (bitti[x] || k > dist[x]) continue;
+            bitti[x] = 1;
+            if (hedefKose.has(x)) kalan--;
+            for (let p = ag.kBas[x]; p < ag.kBas[x + 1]; p++) {
+                const e = ag.kKenar[p], y = ag.kHedef[p];
+                ac(y, k + ag.eSu[e], uz[x] + ag.eUz[e]);
+            }
+        }
+        for (let b = 0; b < n; b++) {
+            if (a === b) continue;
+            const t = noktalar[b], e = t.e;
+            let su = Infinity, m = 0;
+            const u = ag.eU[e], v = ag.eV[e];
+            if (dist[u] + t.f * ag.eSu[e] < su) { su = dist[u] + t.f * ag.eSu[e]; m = uz[u] + t.f * ag.eUz[e]; }
+            if (!ag.eTek[e] && dist[v] + (1 - t.f) * ag.eSu[e] < su) { su = dist[v] + (1 - t.f) * ag.eSu[e]; m = uz[v] + (1 - t.f) * ag.eUz[e]; }
+            else if (ag.eTek[e] && (1 - t.f) * ag.eUz[e] <= YURU_M) {   // tek yönde kapı kavşağa yakın: v'ye gelip geri yürü
+                const w = ((1 - t.f) * ag.eUz[e]) / YURU_HIZ;
+                if (dist[v] + w < su) { su = dist[v] + w; m = uz[v] + (1 - t.f) * ag.eUz[e]; }
+            }
+            if (e === e0) {   // aynı kenar: doğrudan
+                if (t.f >= s.f) { const d = (t.f - s.f); if (d * ag.eSu[e] < su) { su = d * ag.eSu[e]; m = d * ag.eUz[e]; } }
+                else if (!ag.eTek[e]) { const d = (s.f - t.f); if (d * ag.eSu[e] < su) { su = d * ag.eSu[e]; m = d * ag.eUz[e]; } }
+                else if ((s.f - t.f) * ag.eUz[e] <= YURU_M) { const d = (s.f - t.f) * ag.eUz[e]; if (d / YURU_HIZ < su) { su = d / YURU_HIZ; m = d; } }
+            }
+            S[a * n + b] = su; M[a * n + b] = m;
+        }
+    }
+    return { n, S, M };
+}
+
+/* ---------- sıralama: açık (ya da dönüşlü) yol, 0 = çıkış ---------- */
+function rotaMaliyeti(C, N, sira, donus) {
+    let t = C[sira[0]], i;   // C[0*N + sira[0]]
+    for (i = 1; i < sira.length; i++) t += C[sira[i - 1] * N + sira[i]];
+    if (donus && sira.length) t += C[sira[sira.length - 1] * N];
+    return t;
+}
+function rotaCoz(C, N, { donus = false, tur = 0, sureMs = 700, tohum = 7, kesinSinir = 15, parcaSinir = 12 } = {}) {
+    const n = N - 1;
+    if (n <= 0) return [];
+    if (n === 1) return [1];
+    // Küçük işte kesin çözüm (Held–Karp, n ≤ 15: ~7 milyon adım, ~1 MB) — sezgisel 7–14 durakta %3'e kadar kötü kalabiliyordu (sınama 12-18)
+    if (n <= kesinSinir) return kesinCoz(C, N, { donus });
+    const c = (a, b) => C[a * N + b];
+    const rnd = tohumluRastgele(tohum);
+    // dizi: [0, d1..dn] (+ dönüşte sonda 0). Konum 1..n duraklar.
+    const kur = (sira) => donus ? [0, ...sira, 0] : [0, ...sira];
+    const maliyet = (q) => { let t = 0; for (let i = 1; i < q.length; i++) t += c(q[i - 1], q[i]); return t; };
+    // en yakın komşu
+    const kalan = new Set(Array.from({ length: n }, (_, i) => i + 1));
+    const nn = []; let son = 0;
+    while (kalan.size) {
+        let enI = kalan.values().next().value, enC = Infinity;   // hepsi sonsuzsa da ilerler (ana bileşen yaslanmasıyla olmamalı)
+        for (const x of kalan) if (c(son, x) < enC) { enC = c(son, x); enI = x; }
+        nn.push(enI); kalan.delete(enI); son = enI;
+    }
+    function yerel(q) {
+        const L = q.length, sonDurak = donus ? L - 2 : L - 1;
+        let iyilesti = true;
+        const F = new Float64Array(L), B = new Float64Array(L);
+        while (iyilesti) {
+            iyilesti = false;
+            for (let k = 1; k < L; k++) { F[k] = F[k - 1] + c(q[k - 1], q[k]); B[k] = B[k - 1] + c(q[k], q[k - 1]); }
+            // 2-opt (asimetrik): q[i..j] ters
+            dis2: for (let i = 1; i < sonDurak; i++) for (let j = i + 1; j <= sonDurak; j++) {
+                const onc = q[i - 1], ard = j + 1 < L ? q[j + 1] : -1;
+                let d = c(onc, q[j]) - c(onc, q[i]) + (B[j] - B[i]) - (F[j] - F[i]);
+                if (ard >= 0) d += c(q[i], ard) - c(q[j], ard);
+                if (d < -1e-9) { const ters = q.slice(i, j + 1).reverse(); for (let x = 0; x < ters.length; x++) q[i + x] = ters[x]; iyilesti = true; break dis2; }
+            }
+            if (iyilesti) continue;
+            // or-opt: 1–parcaSinir duraklık parçayı başka yere (düz ya da ters) taşı — 3'le sınırlıyken ILS yerel çukurdan çıkamıyordu
+            dis: for (let k = 1; k <= Math.min(parcaSinir, n - 1); k++) for (let i = 1; i + k - 1 <= sonDurak; i++) {
+                const a = q[i - 1], s0 = q[i], s1 = q[i + k - 1], b = i + k < L ? q[i + k] : -1;
+                const cikar = c(a, s0) + (b >= 0 ? c(s1, b) - c(a, b) : 0);
+                const icDuz = F[i + k - 1] - F[i], icTers = B[i + k - 1] - B[i];
+                for (let p = 0; p <= sonDurak; p++) {
+                    if (p >= i - 1 && p <= i + k - 1) continue;
+                    const x = q[p], y = p + 1 < L ? q[p + 1] : -1;
+                    for (const ters of [false, true]) {
+                        const ilk = ters ? s1 : s0, sonx = ters ? s0 : s1;
+                        const ekle = c(x, ilk) + (y >= 0 ? c(sonx, y) - c(x, y) : 0) + (ters ? icTers - icDuz : 0);
+                        if (ekle - cikar < -1e-9) {
+                            let parca = q.slice(i, i + k); if (ters) parca = parca.reverse();
+                            const r = q.slice(0, i).concat(q.slice(i + k));
+                            const yeniP = p < i ? p : p - k;
+                            r.splice(yeniP + 1, 0, ...parca);
+                            for (let z = 0; z < L; z++) q[z] = r[z];
+                            iyilesti = true; break dis;
+                        }
+                    }
+                }
+            }
+        }
+        return q;
+    }
+    let en = yerel(kur(nn)), enM = maliyet(en);
+    let simdi = en.slice(), simdiM = enM, durgun = 0;
+    const bas = Date.now();
+    for (let it = 0; tur ? it < tur : (Date.now() - bas < sureMs); it++) {
+        if (n < 5) break;
+        const d = simdi.slice(1, donus ? -1 : undefined);
+        let yeni;
+        if (rnd() < 0.5) {   // çift köprü (yön korunur — tek yönlü sokakta ters çevirme pahalı)
+            const p = [1, 2, 3].map(() => 1 + Math.floor(rnd() * (d.length - 1))).sort((x, y) => x - y);
+            if (p[0] === p[1] || p[1] === p[2]) continue;
+            yeni = d.slice(0, p[0]).concat(d.slice(p[1], p[2]), d.slice(p[0], p[1]), d.slice(p[2]));
+        } else {             // rastgele uzunlukta parçayı rastgele yere (düz / ters)
+            const k = 2 + Math.floor(rnd() * Math.max(2, Math.floor(n / 4)));
+            const i = Math.floor(rnd() * (d.length - k + 1));
+            const parca = d.slice(i, i + k); if (rnd() < 0.5) parca.reverse();
+            const r = d.slice(0, i).concat(d.slice(i + k));
+            r.splice(Math.floor(rnd() * (r.length + 1)), 0, ...parca);
+            yeni = r;
+        }
+        const q = yerel(kur(yeni)), m = maliyet(q);
+        if (m < enM - 1e-9) { en = q.slice(); enM = m; }
+        // kabul: iyi ya da eşitse geç; biraz kötüyse (%1) arada bir geç; 40 tur ilerleme yoksa en iyiye dön
+        if (m < simdiM - 1e-9) { simdi = q; simdiM = m; durgun = 0; }
+        else { durgun++; if (m <= simdiM * 1.01 && rnd() < 0.1) { simdi = q; simdiM = m; } }
+        if (durgun > 40) { simdi = en.slice(); simdiM = enM; durgun = 0; }
+    }
+    return en.slice(1, donus ? -1 : undefined);
+}
+// Kesin çözüm (Held–Karp) — yalnız sınama için, n ≤ 11
+function kesinCoz(C, N, { donus = false } = {}) {
+    const n = N - 1, T = 1 << n, D = new Float64Array(T * n).fill(Infinity), O = new Int16Array(T * n).fill(-1);
+    for (let j = 0; j < n; j++) D[(1 << j) * n + j] = C[j + 1];
+    for (let m = 1; m < T; m++) for (let j = 0; j < n; j++) {
+        if (!(m & (1 << j))) continue; const v = D[m * n + j]; if (v === Infinity) continue;
+        for (let k = 0; k < n; k++) { if (m & (1 << k)) continue; const mm = m | (1 << k), w = v + C[(j + 1) * N + k + 1]; if (w < D[mm * n + k]) { D[mm * n + k] = w; O[mm * n + k] = j; } }
+    }
+    let enJ = -1, enV = Infinity;
+    for (let j = 0; j < n; j++) { const v = D[(T - 1) * n + j] + (donus ? C[(j + 1) * N] : 0); if (v < enV) { enV = v; enJ = j; } }
+    const sira = []; let m = T - 1, j = enJ;
+    while (j >= 0) { sira.push(j + 1); const o = O[m * n + j]; m &= ~(1 << j); j = o; }
+    return sira.reverse();
+}
+
+kok.KargoCekirdek = { duz, hafif, ayir, lev, benzerlik, mesafe, paketlereBol, etiketCoz, satirlariSec, asilParca, sozlukKur, mahalleEsle,
+    sokakEsle, etiketiSozlukle, sokakKonumu, agKur, yaslan, matrisKur, rotaCoz, rotaMaliyeti, kesinCoz, tohumluRastgele };
+if (typeof module !== 'undefined' && module.exports) module.exports = kok.KargoCekirdek;
+})(typeof window !== 'undefined' ? window : globalThis);
