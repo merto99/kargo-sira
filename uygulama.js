@@ -290,9 +290,10 @@ function uyariCiz() {
     if (gun.tarih !== bugun()) h += `<div class="uyari"><b>Bu liste ${kac(gun.tarih)} tarihli.</b> Yeni gün için Ayarlar → Günü bitir.</div>`;
     if (gun.ornek) h += '<div class="uyari"><b>Örnek liste.</b> Adlar ve numaralar uydurma; çıkış noktası örnek. Gerçek gün için Ayarlar → Günü bitir.</div>';
     if (yok.length + kaba.length + net.length) {
-        const n = yok.length + kaba.length;
+        const n = yok.length + kaba.length, anahtarOner = n >= 3 && !ayar.googleAnahtar;   // birkaç adres elle düzeltilir; çoğu kabaysa asıl eksik anahtar
         h += `<div class="uyari${yok.length ? ' hata' : ''}">${n ? `<b>${n} paketin yeri belli değil.</b> ${yok.length ? `${yok.length} paket sıraya girmedi` : ''}${yok.length && kaba.length ? ', ' : ''}${kaba.length ? `${kaba.length} paket mahallenin ortasında duruyor` : ''}. ` : ''}${net.length ? `<b>${net.length} paketin adresi net okunamadı.</b> Etikete bir bak.` : ''}
-            <button class="dugme ana genis" id="sirayla" style="margin-top:10px">Sırayla düzelt</button>
+            ${anahtarOner ? '<p style="margin:8px 0 0">Google anahtarı girersen bunların çoğu kendiliğinden bulunur.</p><button class="dugme ana genis" id="anahtaraGit" style="margin-top:10px">Google anahtarı gir</button>' : ''}
+            <button class="dugme${anahtarOner ? '' : ' ana'} genis" id="sirayla" style="margin-top:10px">Sırayla düzelt</button>
             <details><summary>Listeyi göster</summary><div class="yigin">${[...yok, ...kaba, ...net].map(duzeltSatiri).join('')}</div></details></div>`;
     }
     if (googleDurum && googleDurum !== 'çalışıyor' && ayar.googleAnahtar) h += `<div class="uyari"><b>Google:</b> ${kac(googleDurum)} — Ayarlar → Anahtarı sına.</div>`;
@@ -365,7 +366,18 @@ function paketCiz() {
     kutu.innerHTML = [...gun.paketler].sort((a, b) => a.no - b.no).map((p) =>
         `<div class="paket-kutu${p.sira ? '' : ' yok'}"><small>Paket ${p.no}${p.takipSon ? ' · …' + kac(p.takipSon) : ''}</small><b>${p.sira || (p.konum ? 'sıra yok' : 'adres yok')}</b><small>${kac(satir1(p))}</small></div>`).join('');
 }
-function ciz() { ozetCiz(); uyariCiz(); rotaCiz(); paketCiz(); $('#gAtif').hidden = !googleVar(); if (haritaAcik) haritaCiz(); }
+/* İLK KURULUM: OSM'de Kadınlar Denizi sokaklarının ancak %28'inin adı var → Google anahtarı yoksa gerçek listenin çoğu mahalle ortasında kalır.
+   Örnek listenin koyduğu çıkış noktası gerçek sayılmaz. */
+function kurulumCiz() {
+    const cikis = !ayar.cikis || /^Örnek çıkış/.test(ayar.cikis.ad || ''), google = !ayar.googleAnahtar;
+    $('#kurulum').hidden = !!ayar.kurulumGec || !(cikis || google); $('#kCikis').hidden = !cikis; $('#kGoogle').hidden = !google;
+}
+function anahtaraGit() {
+    ayarAc();
+    const b = $('#googleBolum'); b.querySelector('details').open = true;
+    requestAnimationFrame(() => b.scrollIntoView({ block: 'start' }));   // iPhone motoru, pencere açıldığı anda verilen kaydırmayı yutuyor (12-26 ölçümü)
+}
+function ciz() { kurulumCiz(); ozetCiz(); uyariCiz(); rotaCiz(); paketCiz(); $('#gAtif').hidden = !googleVar(); if (haritaAcik) haritaCiz(); }
 
 /* ---------- harita uygulamaları ---------- */
 /* Google: adres telefonun TARAYICISINDA en çok 3 ara durak alır, uygulamada 9 (belge, 12-18 ham HTML) → 4 ya da 10 durak. Uygulama adresi
@@ -876,10 +888,13 @@ function baglan() {
         if (u.startsWith('http')) window.open(u, '_blank', 'noopener'); else window.location.href = u;
     });
     document.addEventListener('click', (e) => {
-        const t = e.target.closest('[data-duzelt],[data-teslim],[data-olmadi],[data-geri],#sirayla,#simdiSirala');
+        const t = e.target.closest('[data-duzelt],[data-teslim],[data-olmadi],[data-geri],#sirayla,#simdiSirala,#anahtaraGit,#kAnahtar,#kCikisSec,#kGec');
         if (!t) return;
         if (t.id === 'sirayla') siraylaDuzelt();
         else if (t.id === 'simdiSirala') simdi();
+        else if (t.id === 'anahtaraGit' || t.id === 'kAnahtar') anahtaraGit();
+        else if (t.id === 'kCikisSec') ayarAc();
+        else if (t.id === 'kGec') { ayar.kurulumGec = true; ayarKaydet(); ciz(); }
         else if (t.dataset.duzelt) duzeltAc(Number(t.dataset.duzelt));
         else if (t.dataset.teslim) teslim(Number(t.dataset.teslim));
         else if (t.dataset.olmadi) olmadi(Number(t.dataset.olmadi));

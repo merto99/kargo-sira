@@ -105,7 +105,6 @@ ol.adim b { font-weight: 650; }
 .adimlar > li::before { content: counter(a); width: 30px; height: 30px; border-radius: 15px; background: var(--turuncu); color: var(--turuncu-yazi); display: grid; place-items: center; font-weight: 800; }
 .adimlar > li > div { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-top: 3px; }
 html:not(.yerel) .yalniz-yerel, .yerel .yalniz-web { display: none !important; }
-.uyari details summary { min-height: 44px; display: flex; align-items: center; font-weight: 600; cursor: pointer; }
 .ara { color: var(--soluk); font-size: .82rem; padding: 2px 0 2px 64px; font-variant-numeric: tabular-nums; }
 .paket-izgara { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
 .paket-kutu { border: 1px solid var(--cizgi); border-radius: 14px; background: var(--kart); padding: 8px; text-align: center; }
@@ -128,6 +127,10 @@ html:not(.yerel) .yalniz-yerel, .yerel .yalniz-web { display: none !important; }
 .alt-menu button svg { width: 24px; height: 24px; }
 .alt-menu button[aria-selected=true] { color: var(--turuncu-koyu); font-weight: 750; }
 dialog { border: 1px solid var(--cizgi); border-radius: 20px; padding: 0; width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 40px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); background: var(--kart); color: var(--yazi); }
+/* TEK KAYDIRMA: kayan yalnız .ic. Gizli aktarım kutusu (.sakli, mutlak konumlu) pencereye göre yerleşip pencerenin KENDİSİNİ de kaydırılabilir yapıyordu:
+   Ayarlar'ın sonunda içerik yukarı kaçıp boş alan kalıyordu (12-26, iki motorda 500+ px) */
+dialog { overflow: hidden; }
+dialog .ic { position: relative; }
 dialog::backdrop { background: rgba(20, 12, 8, .45); }
 dialog .ic { padding: 18px 16px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; max-height: calc(100dvh - 40px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); }
 dialog h3 { margin: 0; font-size: 1.1rem; }
@@ -137,10 +140,10 @@ dialog h3 { margin: 0; font-size: 1.1rem; }
 .bilgi { margin: 0; font-size: .85rem; color: var(--soluk); }
 .atif { text-align: center; color: var(--soluk); font-size: .75rem; padding: 4px 16px 12px; }
 .sakli { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-details.yardim summary { font-weight: 650; cursor: pointer; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 12px; list-style: none; }
-details.yardim summary::-webkit-details-marker { display: none; }
-details.yardim summary::after { content: ""; flex: none; width: 9px; height: 9px; margin-right: 5px; border: solid var(--soluk); border-width: 0 2.4px 2.4px 0; border-radius: 1px; transform: translateY(-3px) rotate(45deg); }   /* dokunulabildiği anlaşılsın: kapalıyken aşağı, açıkken yukarı ok */
-details.yardim[open] summary::after { transform: translateY(2px) rotate(225deg); }
+details.yardim summary, .uyari details summary { font-weight: 650; cursor: pointer; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 12px; list-style: none; }
+details.yardim summary::-webkit-details-marker, .uyari details summary::-webkit-details-marker { display: none; }
+details.yardim summary::after, .uyari details summary::after { content: ""; flex: none; width: 9px; height: 9px; margin-right: 5px; border: solid var(--soluk); border-width: 0 2.4px 2.4px 0; border-radius: 1px; transform: translateY(-3px) rotate(45deg); }   /* dokunulabildiği anlaşılsın: kapalıyken aşağı, açıkken yukarı ok */
+details.yardim[open] summary::after, .uyari details[open] summary::after { transform: translateY(2px) rotate(225deg); }
 .yardim a { color: var(--mavi); font-weight: 600; }
 code { background: var(--cizgi); padding: 1px 5px; border-radius: 6px; font-size: .88em; }
 </style>
@@ -156,6 +159,14 @@ code { background: var(--cizgi); padding: 1px 5px; border-radius: 6px; font-size
 
     <!-- YÜKLE -->
     <section id="s-yukle" class="yigin" hidden>
+        <div class="kart yigin" id="kurulum" hidden>
+            <h2>Önce bir kez şunları yap</h2>
+            <ol class="adimlar">
+                <li id="kGoogle"><div>Google anahtarını gir. Onsuz adreslerin çoğu kapısına kadar bulunmaz, sıra yaklaşık olur.<button class="dugme genis" id="kAnahtar">Google anahtarı gir</button></div></li>
+                <li id="kCikis"><div>Dağıtıma çıktığın yeri seç. Şubedeyken “Buradayım” demek en kolayı.<button class="dugme genis" id="kCikisSec">Çıkış noktasını seç</button></div></li>
+            </ol>
+            <button class="dugme kucuk" id="kGec">Şimdilik geç</button>
+        </div>
         <div class="kart yigin yalniz-yerel">
             <h2>Sabah etiketleri</h2>
             <p class="ipucu">Kamerayı etikete tut. Ses gelince öbür pakete geç; numara ekranda yazar.</p>
@@ -275,7 +286,7 @@ code { background: var(--cizgi); padding: 1px 5px; border-radius: 6px; font-size
             <p class="bilgi">Yandex uygulaması bağlantıyla günde 5 kez açılır, sonrası Yandex'in sitesinde açılır.</p>
             <label class="alan"><span>Etikette mahalle yazmıyorsa</span><select id="bolge"></select></label>
         </div>
-        <div class="bolum">
+        <div class="bolum" id="googleBolum">
             <b>Google ile kapı kapı bulma</b>
             <p class="bilgi">Kadınlar Denizi'nde sokakların çoğunun adı açık haritada yok. Google anahtarı girersen adresler kapısına kadar bulunur. Ayda 10.000 adres ücretsiz; günde 100 paketle yaklaşık 2.600 eder. Uygulama 9.500'de kendini durdurur. Anahtar yalnız bu telefonda saklanır.</p>
             <label class="alan"><span>Google anahtarı</span><input type="text" id="googleAnahtar" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="AIza…"></label>
