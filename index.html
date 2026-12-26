@@ -84,7 +84,7 @@ ol.adim b { font-weight: 650; }
 .durak .alt { color: var(--soluk); font-size: .88rem; margin-top: 2px; overflow-wrap: anywhere; }
 .durak .eylem { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 .rozet { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 11px; font-size: .74rem; font-weight: 700;
-    letter-spacing: .02em; vertical-align: middle; margin-left: 6px; }
+    letter-spacing: .02em; vertical-align: middle; }   /* aralık boşluk karakterinden: alt satıra düşen rozet girintili kalmasın */
 .r-kapi, .r-ogrenildi, .r-elle { background: var(--yesil-acik); color: var(--yesil); }
 .r-sokak, .r-sokakno, .r-komsu { background: var(--mavi-acik); color: var(--mavi); }
 .r-mahalle, .r-yaklasik { background: var(--sari-acik); color: var(--sari); }
@@ -114,11 +114,13 @@ html:not(.yerel) .yalniz-yerel, .yerel .yalniz-web { display: none !important; }
 .paket-kutu.yok b { color: var(--kirmizi); font-size: 1rem; padding: 7px 0; }
 .paket-kutu small:last-child { overflow-wrap: anywhere; }
 /* isolate: haritanın iç katmanları (z-index 400-1000) sabit alt menünün üstüne çıkıyordu; paylar: iPhone uygulamasında üst + alt boşluk sayfanın */
-#harita { isolation: isolate; height: calc(100vh - 210px); height: calc(100dvh - 210px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); min-height: 360px; border-radius: 16px; overflow: hidden; border: 1px solid var(--cizgi); }
+#harita, #haritaG { isolation: isolate; height: calc(100vh - 210px); height: calc(100dvh - 210px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); min-height: 360px; border-radius: 16px; overflow: hidden; border: 1px solid var(--cizgi); }
 .isaret { width: 30px; height: 30px; border-radius: 15px; background: var(--turuncu); color: #fff; border: 2px solid #fff; display: grid; place-items: center;
     font: 800 13px/1 -apple-system, sans-serif; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
 .isaret.cikis { background: #1e1a17; }
 .isaret.bitti { background: #15803d; }
+.balon { color: #1f1f1f; font-size: .95rem; line-height: 1.35; }
+.g-kaynak { font-weight: 400; font-size: 12px; letter-spacing: normal; white-space: nowrap; }
 .alt-menu { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-template-columns: repeat(4, 1fr);
     background: var(--kart); border-top: 1px solid var(--cizgi); padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px)); }
 .alt-menu button { min-height: 56px; border: 0; background: none; border-radius: 12px; font-size: .78rem; font-weight: 600; color: var(--soluk);
@@ -132,10 +134,14 @@ dialog h3 { margin: 0; font-size: 1.1rem; }
 .bolum { border-top: 1px solid var(--cizgi); padding-top: 12px; display: flex; flex-direction: column; gap: 10px; }
 .anahtar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 46px; }
 .anahtar input { width: 24px; height: 24px; accent-color: var(--turuncu); }
-.bilgi { font-size: .85rem; color: var(--soluk); }
+.bilgi { margin: 0; font-size: .85rem; color: var(--soluk); }
 .atif { text-align: center; color: var(--soluk); font-size: .75rem; padding: 4px 16px 12px; }
 .sakli { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-details.yardim summary { font-weight: 650; cursor: pointer; min-height: 44px; display: flex; align-items: center; }
+details.yardim summary { font-weight: 650; cursor: pointer; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 12px; list-style: none; }
+details.yardim summary::-webkit-details-marker { display: none; }
+details.yardim summary::after { content: ""; flex: none; width: 9px; height: 9px; margin-right: 5px; border: solid var(--soluk); border-width: 0 2.4px 2.4px 0; border-radius: 1px; transform: translateY(-3px) rotate(45deg); }   /* dokunulabildiği anlaşılsın: kapalıyken aşağı, açıkken yukarı ok */
+details.yardim[open] summary::after { transform: translateY(2px) rotate(225deg); }
+.yardim a { color: var(--mavi); font-weight: 600; }
 code { background: var(--cizgi); padding: 1px 5px; border-radius: 6px; font-size: .88em; }
 </style>
 </head>
@@ -236,9 +242,10 @@ code { background: var(--cizgi); padding: 1px 5px; border-radius: 6px; font-size
     <section id="s-harita" class="yigin" hidden>
         <p class="ipucu" id="haritaYazi">Numaralı noktalar rota sırasıdır.</p>
         <div id="harita" role="application" aria-label="Rota haritası"></div>
+        <div id="haritaG" role="application" aria-label="Rota haritası" hidden></div>
     </section>
 </main>
-<p class="atif">Yol verisi © OpenStreetMap katkıcıları (ODbL) · <span id="veriTarih"></span></p>
+<p class="atif"><span id="gAtif" hidden>Adreslerin yeri: <span class="g-kaynak" translate="no">Google Maps</span><br></span>Yol verisi © OpenStreetMap katkıcıları (ODbL) · <span id="veriTarih"></span></p>
 
 <nav class="alt-menu" role="tablist" aria-label="Bölümler">
     <button role="tab" data-sekme="yukle" aria-selected="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>Yükle</button>
@@ -269,12 +276,28 @@ code { background: var(--cizgi); padding: 1px 5px; border-radius: 6px; font-size
             <label class="alan"><span>Etikette mahalle yazmıyorsa</span><select id="bolge"></select></label>
         </div>
         <div class="bolum">
-            <b>Kapı düzeyinde konum (isteğe bağlı)</b>
-            <p class="bilgi">OSM'de Kuşadası sokaklarının çoğunun adı yok. Google Geocoding anahtarı girilirse adresler kapı düzeyinde bulunur (ayda 10.000 sorgu ücretsiz).
-                Anahtar yalnız bu telefonda saklanır.</p>
+            <b>Google ile kapı kapı bulma</b>
+            <p class="bilgi">Kadınlar Denizi'nde sokakların çoğunun adı açık haritada yok. Google anahtarı girersen adresler kapısına kadar bulunur. Ayda 10.000 adres ücretsiz; günde 100 paketle yaklaşık 2.600 eder. Uygulama 9.500'de kendini durdurur. Anahtar yalnız bu telefonda saklanır.</p>
             <label class="alan"><span>Google anahtarı</span><input type="text" id="googleAnahtar" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="AIza…"></label>
             <button class="dugme kucuk" id="anahtarSina">Anahtarı sına</button>
-            <p class="bilgi" id="anahtarDurum"></p>
+            <p class="bilgi" id="anahtarDurum" role="status"></p>
+            <p class="bilgi" id="googleSayi"></p>
+            <details class="yardim"><summary>Anahtarı nasıl alırım?</summary>
+                <div class="yigin">
+                    <b>Denemek için: kart istemez, günde 100 adres</b>
+                    <ol class="adim">
+                        <li><a href="https://developers.google.com/maps/demo-key" target="_blank" rel="noopener">Google'ın deneme anahtarı sayfasını</a> aç, <b>Get a Demo Key</b>'e bas.</li>
+                        <li>Google hesabınla gir, şartları kabul et, çıkan anahtarı kopyala.</li>
+                        <li>Buraya dön, kutuya yapıştır, <b>Anahtarı sına</b>'ya bas.</li>
+                    </ol>
+                    <b>Her gün kullanmak için: kart ister, ayda 10.000 adres ücretsiz</b>
+                    <ol class="adim">
+                        <li><a href="https://console.cloud.google.com/google/maps-apis/start" target="_blank" rel="noopener">Google Maps Platform</a> sayfasında hesabını ve kartını tanımla. Çıkan anahtar kutuya yapıştırılır.</li>
+                        <li><b>APIs &amp; Services</b> altında <b>Geocoding API</b> ile <b>Maps JavaScript API</b> açık olsun.</li>
+                        <li>Hiç ücret çıkmaması için: <b>Quotas</b> → <b>Geocoding API</b> → günlük sınırı <b>300</b> yap.</li>
+                    </ol>
+                </div>
+            </details>
         </div>
         <div class="bolum">
             <b>Öğrenilen kapılar</b>

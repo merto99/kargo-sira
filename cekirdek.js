@@ -318,6 +318,25 @@ function adresAnahtari(p) {
 const kapiAnlatir = (p) => !!((p.sokakAd && p.kapi != null) || p.site || p.apt);
 /* İki yol adı aynı mı (tür sözcüğü ve yazım farkı önemsiz): "509. Sk." = "509 Sokak". Google "kısmi eşleşme" verirse başka sokağı reddetmek için. */
 const ayniYol = (a, b) => { const x = ayir(a)[0].replace(/ /g, ''), y = ayir(b)[0].replace(/ /g, ''); return !!x && x === y; };
+/* ---------- Google'ın yanıtı ne kadar güvenilir ----------
+   Yeni adres aramasının (v4) yanıtında "kısmi eşleşme" bilgisi yok: aranan sokak ya da kapı bulunamayınca benzer adlı BAŞKA bir yer "tam" diye
+   dönebiliyor. Dönen yolun adı, kapı numarası ve site adı etikettekiyle karşılaştırılır; tutmayan "yaklaşık" görünür, kurye bakar. */
+const YER_TUR = new Set(['sitesi', 'site', 'sit', 'apartmani', 'apartman', 'apt', 'ap', 'blok', 'blogu', 'no', 've']);
+const yerSozleri = (ad) => duz(ad || '').split(' ').filter((w) => w && !YER_TUR.has(w) && (w.length > 1 || /\d/.test(w))).sort();
+function ayniYerAdi(a, b) {   // "Güneş Sitesi B Blok" = "Güneş Sitesi" · "Güneş 2 Sitesi" ≠ "Güneş Sitesi" · "Güneş Market" ≠ "Güneş Sitesi"
+    const x = yerSozleri(a), y = yerSozleri(b);
+    return !!x.length && x.length === y.length && x.every((w, i) => w === y[i] || (w.length > 4 && benzerlik(w, y[i]) >= 0.8));
+}
+function googleKalitesi(x, p) {
+    const parca = (...t) => (x.addressComponents || []).find((c) => (c.types || []).some((y) => t.includes(y)))?.longText || '';
+    const cek = (s) => ayir(s || '')[0].replace(/ /g, ''), yol = cek(parca('route')), istenen = cek(p.sokakAd);
+    const ayniSokak = !!yol && !!istenen && (yol === istenen || benzerlik(yol, istenen) >= 0.8);   // benzerlik: okuma hatası ("Demirei"); rakamlar birebir
+    const mah = duz(parca('administrative_area_level_4', 'neighborhood', 'sublocality')), baskaMahalle = !!mah && !!p.mahalle && !mah.includes(duz(p.mahalle));
+    if ((p.site || p.apt) && (ayniSokak || !baskaMahalle) && ayniYerAdi(parca('premise', 'establishment', 'point_of_interest', 'subpremise'), p.site || p.apt)) return 'kapi';
+    if (!ayniSokak) return 'yaklasik';
+    const no = /\d+/.exec(parca('street_number'))?.[0];
+    return /^(ROOFTOP|RANGE_INTERPOLATED)$/.test(x.granularity) && p.kapi != null && no === String(p.kapi) ? 'kapi' : 'sokak';   // doğru sokak, başka kapı → "sokak"
+}
 /* Adresin yerini daha önce gidilen kapılardan bulur. Dönen: { lat, lng, tam } — tam: aynı kapı · yakin: aynı sokakta iki yanı ya da yakın kapısı
    biliniyor · yoksa aynı sokağın bilinen kapısı. OSM'de Kadınlar Denizi sokaklarının ancak %28'inin adı var; her gün gezilen sokak böyle öğrenilir. */
 function ogrenilenBul(ogrenilen, p) {
@@ -655,7 +674,7 @@ function kesinCoz(C, N, { donus = false } = {}) {
     return sira.reverse();
 }
 
-kok.KargoCekirdek = { kapiAnlatir, ayniYol, adresAnahtari, ogrenilenBul, konumOku, karma, duz, hafif, ayir, lev, benzerlik, mesafe, paketlereBol, etiketCoz, satirlariSec, asilParca, sozlukKur, mahalleEsle,
+kok.KargoCekirdek = { kapiAnlatir, ayniYol, ayniYerAdi, googleKalitesi, adresAnahtari, ogrenilenBul, konumOku, karma, duz, hafif, ayir, lev, benzerlik, mesafe, paketlereBol, etiketCoz, satirlariSec, asilParca, sozlukKur, mahalleEsle,
     sokakEsle, etiketiSozlukle, sokakKonumu, agKur, yaslan, matrisKur, rotaCoz, rotaMaliyeti, kesinCoz, tohumluRastgele };
 if (typeof module !== 'undefined' && module.exports) module.exports = kok.KargoCekirdek;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1,5 +1,5 @@
 /* Kargo Sırası — çevrimdışı kabuk. Sürüm değişince eski önbellek silinir. Google / harita karoları önbelleğe ALINMAZ (ağdan). */
-const SURUM = 'kargo-sira-2';
+const SURUM = 'kargo-sira-3';
 const KABUK = ['./', 'index.html', 'cekirdek.js', 'uygulama.js', 'yol.json', 'sokak.json', 'manifest.webmanifest',
     'kutuphane/leaflet.js', 'kutuphane/leaflet.css', 'simge-180.png', 'simge-192.png', 'simge-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(SURUM).then((c) => c.addAll(KABUK)).then(() => self.skipWaiting())); });
