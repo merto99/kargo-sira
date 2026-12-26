@@ -16,7 +16,7 @@
 <style>
 :root {
     --zemin: #f5f2ef; --kart: #ffffff; --yazi: #1e1a17; --soluk: #6d655f; --cizgi: #e7e1dc; --golge: 0 1px 2px rgba(40, 25, 15, .08);
-    --turuncu: #FF5722; --turuncu-yazi: #ffffff; --turuncu-acik: #fff0ea; --turuncu-koyu: #c2410c;
+    --turuncu: #FF5722; --turuncu-yazi: #ffffff; --turuncu-koyu: #c2410c;
     --yesil: #15803d; --yesil-acik: #e7f6ec; --sari: #a16207; --sari-acik: #fdf6e3; --kirmizi: #c62828; --kirmizi-acik: #fdecec;
     --mavi: #1d4ed8; --mavi-acik: #e8eefc;
     color-scheme: light;
@@ -24,7 +24,7 @@
 @media (prefers-color-scheme: dark) {
     :root {
         --zemin: #141110; --kart: #1f1b19; --yazi: #f4efeb; --soluk: #a99f98; --cizgi: #353029; --golge: none;
-        --turuncu-acik: #3a2118; --turuncu-koyu: #ff8a65; --yesil: #4ade80; --yesil-acik: #12301d; --sari: #facc15; --sari-acik: #33290c;
+        --turuncu-koyu: #ff8a65; --yesil: #4ade80; --yesil-acik: #12301d; --sari: #facc15; --sari-acik: #33290c;
         --kirmizi: #f87171; --kirmizi-acik: #3b1717; --mavi: #93b4ff; --mavi-acik: #172447;
         color-scheme: dark;
     }
@@ -46,15 +46,21 @@ section[hidden] { display: none !important; }
 .yigin { display: flex; flex-direction: column; gap: 12px; }
 .satir { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .dugme { min-height: 48px; padding: 0 18px; border-radius: 14px; border: 1px solid var(--cizgi); background: var(--kart); font-weight: 600;
-    display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; cursor: pointer; }
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; text-align: center; line-height: 1.2; cursor: pointer; color: var(--yazi); }
 .dugme.ana { background: var(--turuncu); color: var(--turuncu-yazi); border-color: var(--turuncu); }
 .dugme.ana:disabled { opacity: .5; }
 .dugme.genis { width: 100%; }
-.dugme.kucuk { min-height: 40px; padding: 0 12px; font-size: .92rem; border-radius: 12px; }
+.dugme.buyuk { min-height: 56px; font-size: 1.1rem; border-radius: 16px; }
+.dugme.kucuk { min-height: 44px; padding: 0 12px; font-size: .92rem; border-radius: 12px; }
 textarea { width: 100%; min-height: 160px; padding: 12px; border-radius: 14px; border: 1px solid var(--cizgi); background: var(--kart); resize: vertical; font-size: .95rem; }
 input[type=text], input[type=search], input[type=number], select { width: 100%; min-height: 46px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--cizgi); background: var(--kart); }
 label.alan { display: flex; flex-direction: column; gap: 6px; font-size: .9rem; color: var(--soluk); }
 label.alan > span { font-weight: 600; color: var(--yazi); }
+/* iPhone açılır kutuyu kendi biçimiyle ~25 px çiziyor (min-height'e bakmıyor): yazı kutularının yarısı boyda, eldivenle zor dokunuluyordu */
+select { -webkit-appearance: none; appearance: none; padding-right: 36px; text-overflow: ellipsis;
+    background: var(--kart) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23857c75' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E") no-repeat right 10px center / 20px 20px; }
+label.alan input, label.alan select { color: var(--yazi); }   /* etiketin soluk rengi miras kalıyordu: yazılmış değer, boş kutunun ipucu gibi görünüyordu */
+input::placeholder, textarea::placeholder { color: var(--soluk); opacity: 1; }
 .ipucu { color: var(--soluk); font-size: .9rem; margin: 0; }
 h2 { font-size: 1.05rem; margin: 4px 0 0; }
 ol.adim { margin: 0; padding-left: 1.3em; display: flex; flex-direction: column; gap: 6px; }
@@ -80,16 +86,35 @@ ol.adim b { font-weight: 650; }
 .rozet { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 11px; font-size: .74rem; font-weight: 700;
     letter-spacing: .02em; vertical-align: middle; margin-left: 6px; }
 .r-kapi, .r-ogrenildi, .r-elle { background: var(--yesil-acik); color: var(--yesil); }
-.r-sokak, .r-sokakno { background: var(--mavi-acik); color: var(--mavi); }
+.r-sokak, .r-sokakno, .r-komsu { background: var(--mavi-acik); color: var(--mavi); }
 .r-mahalle, .r-yaklasik { background: var(--sari-acik); color: var(--sari); }
 .r-yok { background: var(--kirmizi-acik); color: var(--kirmizi); }
+.once-duzelt #rotaUyari { order: -1; }
+#rotaUyari:empty, #siradaki:empty, #yukleUyari:empty { display: none; }
+.siradaki { display: flex; flex-direction: column; gap: 12px; border: 2px solid var(--turuncu); }
+.siradaki .no { flex: none; min-width: 72px; height: 72px; padding: 0 10px; border-radius: 18px; background: var(--turuncu); color: var(--turuncu-yazi); display: grid; place-items: center;
+    font-weight: 800; font-size: 2rem; font-variant-numeric: tabular-nums; }
+.siradaki .etiket { color: var(--soluk); font-size: .85rem; font-weight: 600; }
+.siradaki .adres { font-weight: 750; font-size: 1.3rem; line-height: 1.25; overflow-wrap: anywhere; }
+.siradaki .alt { color: var(--soluk); font-size: .95rem; margin-top: 2px; overflow-wrap: anywhere; }
+.satir.ikili > * { flex: 1 1 0; min-width: 0; }
+.satir.uclu { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.satir.uclu > * { padding: 0 6px; }
+.adimlar { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; counter-reset: a; }
+.adimlar > li { display: grid; grid-template-columns: 30px 1fr; gap: 10px; align-items: start; counter-increment: a; }
+.adimlar > li::before { content: counter(a); width: 30px; height: 30px; border-radius: 15px; background: var(--turuncu); color: var(--turuncu-yazi); display: grid; place-items: center; font-weight: 800; }
+.adimlar > li > div { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-top: 3px; }
+html:not(.yerel) .yalniz-yerel, .yerel .yalniz-web { display: none !important; }
+.uyari details summary { min-height: 44px; display: flex; align-items: center; font-weight: 600; cursor: pointer; }
 .ara { color: var(--soluk); font-size: .82rem; padding: 2px 0 2px 64px; font-variant-numeric: tabular-nums; }
 .paket-izgara { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
 .paket-kutu { border: 1px solid var(--cizgi); border-radius: 14px; background: var(--kart); padding: 8px; text-align: center; }
 .paket-kutu small { display: block; color: var(--soluk); font-size: .78rem; }
 .paket-kutu b { display: block; font-size: 1.6rem; color: var(--turuncu-koyu); font-variant-numeric: tabular-nums; }
 .paket-kutu.yok b { color: var(--kirmizi); font-size: 1rem; padding: 7px 0; }
-#harita { height: calc(100dvh - 210px); min-height: 360px; border-radius: 16px; overflow: hidden; border: 1px solid var(--cizgi); }
+.paket-kutu small:last-child { overflow-wrap: anywhere; }
+/* isolate: haritanın iç katmanları (z-index 400-1000) sabit alt menünün üstüne çıkıyordu; paylar: iPhone uygulamasında üst + alt boşluk sayfanın */
+#harita { isolation: isolate; height: calc(100vh - 210px); height: calc(100dvh - 210px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); min-height: 360px; border-radius: 16px; overflow: hidden; border: 1px solid var(--cizgi); }
 .isaret { width: 30px; height: 30px; border-radius: 15px; background: var(--turuncu); color: #fff; border: 2px solid #fff; display: grid; place-items: center;
     font: 800 13px/1 -apple-system, sans-serif; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
 .isaret.cikis { background: #1e1a17; }
@@ -99,10 +124,10 @@ ol.adim b { font-weight: 650; }
 .alt-menu button { min-height: 56px; border: 0; background: none; border-radius: 12px; font-size: .78rem; font-weight: 600; color: var(--soluk);
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; }
 .alt-menu button svg { width: 24px; height: 24px; }
-.alt-menu button[aria-selected=true] { color: var(--turuncu-koyu); background: var(--turuncu-acik); }
-dialog { border: 0; border-radius: 20px; padding: 0; width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 40px); background: var(--kart); color: var(--yazi); }
+.alt-menu button[aria-selected=true] { color: var(--turuncu-koyu); font-weight: 750; }
+dialog { border: 1px solid var(--cizgi); border-radius: 20px; padding: 0; width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 40px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); background: var(--kart); color: var(--yazi); }
 dialog::backdrop { background: rgba(20, 12, 8, .45); }
-dialog .ic { padding: 18px 16px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; max-height: calc(100dvh - 40px); }
+dialog .ic { padding: 18px 16px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; max-height: calc(100dvh - 40px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); }
 dialog h3 { margin: 0; font-size: 1.1rem; }
 .bolum { border-top: 1px solid var(--cizgi); padding-top: 12px; display: flex; flex-direction: column; gap: 10px; }
 .anahtar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 46px; }
@@ -111,7 +136,7 @@ dialog h3 { margin: 0; font-size: 1.1rem; }
 .atif { text-align: center; color: var(--soluk); font-size: .75rem; padding: 4px 16px 12px; }
 .sakli { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 details.yardim summary { font-weight: 650; cursor: pointer; min-height: 44px; display: flex; align-items: center; }
-code { background: var(--turuncu-acik); padding: 1px 5px; border-radius: 6px; font-size: .88em; }
+code { background: var(--cizgi); padding: 1px 5px; border-radius: 6px; font-size: .88em; }
 </style>
 </head>
 <body>
@@ -125,22 +150,30 @@ code { background: var(--turuncu-acik); padding: 1px 5px; border-radius: 6px; fo
 
     <!-- YÜKLE -->
     <section id="s-yukle" class="yigin" hidden>
-        <div class="kart yigin">
+        <div class="kart yigin yalniz-yerel">
             <h2>Sabah etiketleri</h2>
-            <p class="ipucu">Etiketlerin fotoğrafını çek, <b>Kargo Yazı</b> kestirmesini çalıştır, sonra buraya yapıştır.</p>
-            <textarea id="metin" placeholder="Kestirmeden kopyalanan yazı buraya…" aria-label="Etiket yazısı"></textarea>
-            <div class="satir">
-                <button class="dugme" id="panodan">Panodan yapıştır</button>
-                <button class="dugme ana" id="sirala" style="flex:1">Sırala</button>
-            </div>
-            <div id="isleniyor" class="yigin" hidden>
-                <div class="ilerleme"><i id="ilerlemeCubuk"></i></div>
-                <p class="ipucu" id="ilerlemeYazi">Başlıyor…</p>
-            </div>
-            <div id="yukleUyari"></div>
+            <p class="ipucu">Kamerayı etikete tut. Ses gelince öbür pakete geç; numara ekranda yazar.</p>
+            <button class="dugme ana genis buyuk" id="yTara">Etiketleri tara</button>
+            <button class="dugme genis" id="yFoto">Çekilmiş fotoğraflardan oku</button>
         </div>
+        <div class="kart yigin yalniz-web">
+            <h2>Sabah etiketleri</h2>
+            <ol class="adimlar">
+                <li><div>Kamera'yla etiketlerin fotoğrafını çek. Her pakete bir fotoğraf, adres net görünsün.</div></li>
+                <li><div>Fotoğrafları telefona okut.<a class="dugme genis" id="kestirmeAc" href="shortcuts://run-shortcut?name=Kargo%20Yaz%C4%B1">Kargo Yazı'yı çalıştır</a></div></li>
+                <li><div>Buraya dön, yapıştır.</div></li>
+            </ol>
+            <textarea id="metin" placeholder="Okunan yazı buraya gelir; elle de yapıştırabilirsin." aria-label="Etiket yazısı" style="min-height:96px"></textarea>
+            <label class="anahtar" id="ekleKutu" hidden><span id="ekleYazi">Bugünkü listeye ekle</span><input type="checkbox" id="ekleSec"></label>
+            <button class="dugme ana genis buyuk" id="sirala">Yapıştır ve sırala</button>
+        </div>
+        <div id="isleniyor" class="kart yigin" hidden>
+            <div class="ilerleme"><i id="ilerlemeCubuk"></i></div>
+            <p class="ipucu" id="ilerlemeYazi" role="status">Başlıyor…</p>
+        </div>
+        <div id="yukleUyari"></div>
         <div class="kart yigin">
-            <h2>Tek tek ekle (kestirmesiz)</h2>
+            <h2>Tek tek ekle</h2>
             <p class="ipucu">Kutuya dokun → <b>Metni Tara</b> → kamerayı etiketteki ADRESE tut → <b>Ekle</b>. Ya da adresi elle yaz. Paket numarasını etikete hemen yaz.</p>
             <textarea id="tekAdres" rows="3" style="min-height:84px" placeholder="Ör. Kadınlar Denizi Mah. 509. Sk. No:12" aria-label="Tek paket adresi"></textarea>
             <div class="satir">
@@ -149,8 +182,8 @@ code { background: var(--turuncu-acik); padding: 1px 5px; border-radius: 6px; fo
             </div>
             <p class="ipucu" id="tekSayac" role="status"></p>
         </div>
-        <details class="kart yardim">
-            <summary>Kestirme nasıl kurulur? (bir kez)</summary>
+        <details class="kart yardim yalniz-web">
+            <summary>Kargo Yazı kestirmesi nasıl kurulur? (bir kez)</summary>
             <ol class="adim">
                 <li><b>Kestirmeler</b> uygulamasını aç → sağ üstte <b>+</b>.</li>
                 <li>Eylem ara: <b>Fotoğrafları Seç</b> → altındaki <b>Birden Fazla Seç</b>'i aç.</li>
@@ -159,7 +192,7 @@ code { background: var(--turuncu-acik); padding: 1px 5px; border-radius: 6px; fo
                 <li>Yine içine: <b>Metin</b> eylemi; kutuya <code>### PAKET </code> yaz, değişkenlerden <b>Tekrar Dizini</b>'ni ekle, <code> ###</code> yaz,
                     alt satıra geç ve <b>Görüntüden Çıkarılan Metin</b> değişkenini ekle.</li>
                 <li>Tekrarın DIŞINA (altına): <b>Metni Birleştir</b> (Tekrar Sonuçları, ayırıcı: Yeni Satır) → <b>Panoya Kopyala</b>.</li>
-                <li>Adını <b>Kargo Yazı</b> koy. Sabah: fotoğrafları çek → kestirmeyi çalıştır → fotoğrafları seç → buraya yapıştır.</li>
+                <li>Adını <b>Kargo Yazı</b> koy. Sabah: fotoğrafları çek → “Kargo Yazı'yı çalıştır” → fotoğrafları seç → buraya dön, “Yapıştır ve sırala”.</li>
             </ol>
             <p class="bilgi">Yazı okuma iPhone'un kendi içinde yapılır; internet gerekmez. Alıcının adı ve telefonu bu sayfada saklanmaz.</p>
         </details>
@@ -168,6 +201,8 @@ code { background: var(--turuncu-acik); padding: 1px 5px; border-radius: 6px; fo
 
     <!-- ROTA -->
     <section id="s-rota" class="yigin" hidden>
+        <div id="siradaki"></div>
+        <div id="rotaUyari"></div>
         <div class="kart yigin">
             <div class="ozet">
                 <div><b id="oPaket">0</b><span>paket</span></div>
@@ -175,13 +210,13 @@ code { background: var(--turuncu-acik); padding: 1px 5px; border-radius: 6px; fo
                 <div><b id="oKm">0</b><span>km</span></div>
                 <div><b id="oDk">0</b><span>dk sürüş</span></div>
             </div>
+            <div id="gunIlerleme" class="yigin" style="gap:6px" hidden><div class="ilerleme"><i id="gunCubuk"></i></div><p class="ipucu" id="gunYazi"></p></div>
             <p class="ipucu" id="cikisYazi"></p>
-            <div class="satir">
-                <button class="dugme kucuk" id="buradan">Buradan yeniden sırala</button>
+            <div class="satir ikili">
+                <button class="dugme kucuk" id="buradan">Buradan sırala</button>
                 <button class="dugme kucuk" id="tumDuraklar">Sıradaki 4 durak (Google)</button>
             </div>
         </div>
-        <div id="rotaUyari"></div>
         <div id="rotaListe" class="yigin"></div>
     </section>
 
@@ -189,7 +224,10 @@ code { background: var(--turuncu-acik); padding: 1px 5px; border-radius: 6px; fo
     <section id="s-paket" class="yigin" hidden>
         <div class="kart yigin">
             <h2>Paket → sıra</h2>
-            <p class="ipucu">Paketleri fotoğraf sırasıyla eline al; her paketin üstüne büyük sayıyı yaz. Araca büyük sayıdan küçüğe yükle (ilk durak kapıya yakın).</p>
+            <p class="ipucu yalniz-web">Paketleri fotoğraf sırasıyla eline al, her paketin üstüne büyük sayıyı yaz. Araca büyük sayıdan küçüğe yükle: ilk durak kapıya yakın kalsın.</p>
+            <p class="ipucu yalniz-yerel">Paketi kameraya göster, sıra numarasını söylesin. Araca büyük sayıdan küçüğe yükle: ilk durak kapıya yakın kalsın.</p>
+            <button class="dugme ana genis buyuk yalniz-yerel" id="yYukle">Paketleri yükle</button>
+            <label class="anahtar" id="kilitKutu" hidden><span>Numaraları yazdım, değişmesin</span><input type="checkbox" id="kilit"></label>
         </div>
         <div id="paketIzgara" class="paket-izgara"></div>
     </section>
@@ -220,13 +258,15 @@ code { background: var(--turuncu-acik); padding: 1px 5px; border-radius: 6px; fo
                 <button class="dugme kucuk" id="cikisBurasi">Buradayım (konum)</button>
                 <button class="dugme kucuk" id="cikisHarita">Haritadan seç</button>
             </div>
-            <label class="alan"><span>ya da adres yaz</span><input type="text" id="cikisAdres" placeholder="Ör. Kadınlar Denizi Mah. …"></label>
+            <label class="alan"><span>ya da adres / koordinat yaz</span><input type="text" id="cikisAdres" placeholder="Ör. Kadınlar Denizi Mah. …"></label>
             <button class="dugme kucuk" id="cikisAdresKaydet">Adresi çıkış yap</button>
         </div>
         <div class="bolum">
             <label class="anahtar"><span>Gün sonunda çıkış noktasına dön</span><input type="checkbox" id="donus"></label>
             <label class="alan"><span>Yol tarifi uygulaması</span>
-                <select id="haritaUyg"><option value="google">Google Haritalar</option><option value="apple">Apple Haritalar</option><option value="yandex">Yandex Navigasyon</option></select></label>
+                <select id="haritaUyg"><option value="google">Google Haritalar</option><option value="googleapp">Google Haritalar uygulaması (10 durak birden)</option><option value="yandex">Yandex Haritalar uygulaması</option><option value="apple">Apple Haritalar</option></select></label>
+            <p class="bilgi">Yandex uygulaması bağlantıyla günde 5 kez açılır, sonrası Yandex'in sitesinde açılır.</p>
+            <label class="alan"><span>Etikette mahalle yazmıyorsa</span><select id="bolge"></select></label>
         </div>
         <div class="bolum">
             <b>Kapı düzeyinde konum (isteğe bağlı)</b>
@@ -239,7 +279,7 @@ code { background: var(--turuncu-acik); padding: 1px 5px; border-radius: 6px; fo
         <div class="bolum">
             <b>Öğrenilen kapılar</b>
             <p class="bilgi" id="ogrenilenSayi"></p>
-            <p class="bilgi">“Teslim ✓”e basınca o anki konumun o adresin kapısı olarak kaydedilir; ertesi gün aynı adres tam yerinden sıralanır. Öteki telefona taşımak için dışa aktar → kopyala → öteki telefonda içe aktar.</p>
+            <p class="bilgi">“Teslim”e basınca o anki konumun o adresin kapısı olarak kaydedilir; ertesi gün aynı adres tam yerinden sıralanır. Öteki telefona taşımak için dışa aktar → kopyala → öteki telefonda içe aktar.</p>
             <div class="satir">
                 <button class="dugme kucuk" id="disaAktar">Dışa aktar</button>
                 <button class="dugme kucuk" id="iceAktar">İçe aktar</button>
@@ -256,21 +296,32 @@ code { background: var(--turuncu-acik); padding: 1px 5px; border-radius: 6px; fo
 <!-- DÜZELT -->
 <dialog id="duzelt" aria-labelledby="duzeltBaslik">
     <div class="ic">
-        <div class="satir" style="justify-content:space-between"><h3 id="duzeltBaslik">Adresi düzelt</h3><button class="dugme kucuk" data-kapat>Kapat</button></div>
+        <div class="satir" style="justify-content:space-between;flex-wrap:nowrap"><h3 id="duzeltBaslik">Adresi düzelt</h3><span class="bilgi" id="duzeltSayac"></span><button class="dugme kucuk" data-kapat>Kapat</button></div>
         <p class="bilgi" id="duzeltHam"></p>
         <label class="alan"><span>Mahalle</span><select id="dMahalle"></select></label>
         <label class="alan"><span>Sokak / cadde</span><input type="search" id="dSokak" list="sokakListe" autocomplete="off"></label>
         <datalist id="sokakListe"></datalist>
-        <div class="satir" style="flex-wrap:nowrap">
-            <label class="alan" style="flex:1"><span>Kapı no</span><input type="text" id="dKapi" inputmode="numeric"></label>
-            <label class="alan" style="flex:1"><span>Daire</span><input type="text" id="dDaire" inputmode="numeric"></label>
+        <div class="satir ikili" style="flex-wrap:nowrap">
+            <label class="alan"><span>Kapı no</span><input type="text" id="dKapi" inputmode="numeric"></label>
+            <label class="alan"><span>Daire</span><input type="text" id="dDaire" inputmode="numeric"></label>
         </div>
         <label class="alan"><span>Site / apartman</span><input type="text" id="dSite"></label>
-        <div class="satir">
-            <button class="dugme ana" id="dKaydet" style="flex:1">Kaydet ve yeniden sırala</button>
-            <button class="dugme" id="dHarita">Haritada işaretle</button>
+        <div class="bolum">
+            <b>Haritada bul</b>
+            <div class="satir uclu">
+                <a class="dugme kucuk" id="araGoogle" target="_blank" rel="noopener">Google</a>
+                <a class="dugme kucuk" id="araYandex" target="_blank" rel="noopener">Yandex</a>
+                <a class="dugme kucuk" id="araBelediye" target="_blank" rel="noopener">Belediye</a>
+            </div>
+            <p class="bilgi">Yeri bulunca haritada uzun bas, çıkan koordinatı kopyala, buraya dön. Belediye sayfasında mahalle, sokak ve kapı numarası listeden seçilir.</p>
+            <div class="satir ikili" style="flex-wrap:nowrap">
+                <button class="dugme kucuk" id="dYapistir">Konumu yapıştır</button>
+                <button class="dugme kucuk" id="dHarita">Haritada işaretle</button>
+            </div>
+            <input type="text" id="dKonum" aria-label="Konum" placeholder="37.84512, 27.24411" autocomplete="off" autocapitalize="off">
         </div>
-        <button class="dugme kucuk" id="dSil">Bu paketi listeden çıkar</button>
+        <button class="dugme ana genis buyuk" id="dKaydet">Kaydet ve yeniden sırala</button>
+        <div class="satir ikili"><button class="dugme kucuk" id="dAtla">Şimdilik geç</button><button class="dugme kucuk" id="dSil">Listeden çıkar</button></div>
     </div>
 </dialog>
 

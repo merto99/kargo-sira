@@ -68,8 +68,16 @@ function paketlereBol(metin) {
     const kalip = /^[ \t]*#{2,}[ \t]*PAKET[ \t]*(\d+)[ \t]*#{2,}[ \t]*$/gmi;
     const bas = [...t.matchAll(kalip)];
     if (bas.length) {
-        return bas.map((m, i) => ({ no: Number(m[1]), metin: t.slice(m.index + m[0].length, i + 1 < bas.length ? bas[i + 1].index : t.length).trim() }))
-            .filter(p => p.metin);
+        /* Yazısı OKUNAMAYAN fotoğraf da pakettir (12-26): eskiden sessizce düşüyordu — kurye 100 fotoğraf çekip 97 paketlik liste alır, eksik üçü
+           ancak kapıda fark ederdi. Boş metinle kalır, "adresi bulunamadı" listesinde görünür. */
+        const ps = bas.map((m, i) => ({ no: Number(m[1]), metin: t.slice(m.index + m[0].length, i + 1 < bas.length ? bas[i + 1].index : t.length).trim() }));
+        /* "Son çekilen N fotoğraf" en YENİDEN eskiye gelir: kestirme başa TERS yazar, numaralar çekim sırasına çevrilir. */
+        if (/^[ \t]*#{2,}[ \t]*KARGO YAZI[ \t]+TERS\b/mi.test(t.slice(0, bas[0].index))) {
+            const enB = Math.max(...ps.map(p => p.no));
+            for (const p of ps) p.no = enB + 1 - p.no;
+            ps.sort((a, b) => a.no - b.no);
+        }
+        return ps;
     }
     const parca = t.split(/\n[ \t]*(?:-{3,}|={3,}|_{3,})[ \t]*\n|\n[ \t]*\n[ \t]*\n/).map(x => x.trim()).filter(Boolean);
     return parca.map((m, i) => ({ no: i + 1, metin: m }));
@@ -134,6 +142,20 @@ function asilParca(asil, parcaDuz) {
     return parcaDuz.replace(/\b\w/g, c => c.toUpperCase());
 }
 
+/* Site / apartman adının önündeki kapı, daire, kat yazısı ada karışmasın: "No:78/A Güneş Sitesi" → "Güneş Sitesi" (12-26: "78 A Gunes Sitesi" yazıyordu). */
+function binaAdi(w, sonuc) {
+    let k = -1;
+    w.forEach((x, i) => {
+        if (KES_SOZ.has(x) || TUR_SOZ[x] || x === 'blok') k = Math.max(k, i);
+        if (/^(no|n0|numara|kapi|d|daire|k|kat)$/.test(x) && /^\d+$/.test(w[i + 1] || '')) k = Math.max(k, i + 1);
+    });
+    const r = w.slice(k + 1);
+    while (r.length > 1 && (/^\d+$/.test(r[0]) ? [sonuc.kapi, sonuc.daire].includes(Number(r[0])) : r[0].length === 1 && r[0] === sonuc.kapiHarf.toLowerCase())) r.shift();
+    return r;
+}
+/* "No:12 A Blok" → kapı 12, blok A ("12A" başka kapıdır) · "No:12/A Blok:B" → kapı 12A, blok B. */
+const BLOK_HARFI = String.raw`\s*[-.]?\s*blok(?!\s*[:.]\s*[a-z0-9]{1,2}\b|\s+[a-z]\b(?!\s*[:.]|\s+\d))`;
+const DIS_KAPI = new RegExp(String.raw`\b(?:dis\s*kapi\s*n[o0]|n[o0]|numara|kapi\s*n[o0])\s*[:.]?\s*(\d{1,4})(?:\s*[-/]?\s*([a-h])(?![a-z:.\d]|${BLOK_HARFI}))?(?:\s*\/\s*(\d{1,3}))?`);
 function etiketCoz(metin) {
     const satir = satirlariSec(metin);
     const asil = satir.map(x => x.s).join(' , ').replace(TELEFON_RE, ' ');
@@ -141,7 +163,7 @@ function etiketCoz(metin) {
     const sonuc = { mahalle: null, sokaklar: [], kapi: null, kapiHarf: '', daire: null, kat: null, blok: null, site: null, apt: null, uyari: [] };
     // iç kapı (daire) önce: "İç Kapı No: 3" kapı no sanılmasın
     H = H.replace(/\bic\s*kapi\s*n[o0]\s*[:.]?\s*(\d{1,3})/g, (_, d) => { sonuc.daire = Number(d); return ' '; });
-    const dis = H.match(/\b(?:dis\s*kapi\s*n[o0]|n[o0]|numara|kapi\s*n[o0])\s*[:.]?\s*(\d{1,4})(?:\s*[-/]?\s*([a-h])(?![a-z:.\d]))?(?:\s*\/\s*(\d{1,3}))?/);
+    const dis = H.match(DIS_KAPI);
     if (dis) {
         sonuc.kapi = Number(dis[1]); sonuc.kapiHarf = (dis[2] || '').toUpperCase();
         if (dis[3] && sonuc.daire == null) sonuc.daire = Number(dis[3]);
@@ -151,8 +173,10 @@ function etiketCoz(metin) {
     const kat = H.match(/\bkat\s*[:.]?\s*(-?\d{1,2})\b/);
     if (kat) sonuc.kat = Number(kat[1]);
     const A = duz(H).split(' ').map(ocrDuz).join(' ');
-    const blok = A.match(/\b([a-z0-9]{1,2}) blok\b|\bblok ([a-z0-9]{1,2})\b/);
-    if (blok) sonuc.blok = (blok[1] || blok[2]).toUpperCase();
+    const on = A.match(/\b([a-z0-9]{1,2}) blok\b/)?.[1], art = A.match(/\bblok (?!no\b|n0\b|[dk] \d)([a-z0-9]{1,2})\b/)?.[1];
+    const onKapi = on && (/^\d+$/.test(on) ? Number(on) === sonuc.kapi : on === sonuc.kapiHarf.toLowerCase());   // bloktan önceki, kapının kendisi
+    const blok = H.match(/\bblok\s*[:.]\s*(?!n[o0]\b|[dk]\b|kat\b|daire\b)([a-z0-9]{1,2})\b/)?.[1] || (onKapi ? art : on || art);
+    if (blok) sonuc.blok = blok.toUpperCase();
     // mahalle: "X Mah." kalıbı (1–3 sözcük)
     for (const m of A.matchAll(MAH_RE)) sonuc._mahAday = (sonuc._mahAday || []).concat([m[1].split(' ')]);
     /* YOLLAR (12-18 sözlük taraması %87 → yeniden): her YOL türü sözcüğü (sk, cad, blv, yolu …) için önündeki en çok 7 sözcük aday; YALNIZ
@@ -168,16 +192,22 @@ function etiketCoz(metin) {
         if (w.length) sonuc.sokaklar.push({ kelime: w, tur, ti: i });
     });
     sonuc._noIdx = T.findIndex((x, i) => (x === 'no' || x === 'n0' || x === 'numara') && /^\d/.test(T[i + 1] || ''));
-    // site / apartman adı
-    const site = A.match(/((?:[a-z0-9]+ ){0,3}[a-z0-9]+) (sitesi|site|evleri|konutlari|rezidans|residence|residance)\b/);
-    if (site) { const w = site[1].split(' '); let k = -1; w.forEach((x, i) => { if (KES_SOZ.has(x) || TUR_SOZ[x]) k = i; }); if (w.slice(k + 1).length) sonuc.site = asilParca(asil, w.slice(k + 1).join(' ') + ' ' + site[2]); }
-    const apt = A.match(/((?:[a-z0-9]+ ){0,3}[a-z0-9]+) (apartmani|apartman|apt)\b/);
-    if (apt) { const w = apt[1].split(' '); let k = -1; w.forEach((x, i) => { if (KES_SOZ.has(x) || TUR_SOZ[x] || x === 'no') k = i; }); if (w.slice(k + 1).length) sonuc.apt = asilParca(asil, w.slice(k + 1).join(' ') + ' ' + apt[2]); }
-    // kapı no tür sözcüğünden hemen sonra yazılmışsa ("Atatürk Blv. 12/3")
+    // kapı no tür sözcüğünden hemen sonra yazılmışsa ("Atatürk Blv. 12/3") — "/" sonrası daire
     if (sonuc.kapi == null && sonuc.sokaklar.length) {
         const s = sonuc.sokaklar[sonuc.sokaklar.length - 1];
-        if (/^\d{1,4}$/.test(T[s.ti + 1] || '')) sonuc.kapi = Number(T[s.ti + 1]);
+        if (/^\d{1,4}$/.test(T[s.ti + 1] || '')) {
+            sonuc.kapi = Number(T[s.ti + 1]);
+            const e = H.match(new RegExp(`\\b${T[s.ti + 1]}\\s*/\\s*(\\d{1,3})\\b`));
+            if (e && sonuc.daire == null) sonuc.daire = Number(e[1]);
+            const h = H.match(new RegExp(`\\b${T[s.ti + 1]}\\s*[-/]\\s*([a-h])(?![a-z:.\\d]|${BLOK_HARFI})`));
+            if (h) sonuc.kapiHarf = h[1].toUpperCase();
+        }
     }
+    // site / apartman adı
+    const site = A.match(/((?:[a-z0-9]+ ){0,3}[a-z0-9]+) (sitesi|site|evleri|konutlari|rezidans|residence|residance)\b/);
+    if (site) { const w = binaAdi(site[1].split(' '), sonuc); if (w.length) sonuc.site = asilParca(asil, w.join(' ') + ' ' + site[2]); }
+    const apt = A.match(/((?:[a-z0-9]+ ){0,3}[a-z0-9]+) (apartmani|apartman|apt)\b/);
+    if (apt) { const w = binaAdi(apt[1].split(' '), sonuc); if (w.length) sonuc.apt = asilParca(asil, w.join(' ') + ' ' + apt[2]); }
     sonuc._A = A; sonuc._asil = asil;
     // kargo (takip) numarası: TÜM metinde en uzun 10–20 haneli rakam dizisi, telefon kalıbı hariç
     const tum = String(metin || '');
@@ -274,6 +304,78 @@ function sokakKonumu(s, kapi) {
     const t = Math.max(0, Math.min(L, a + b * kapi));
     const [kx, ky] = metreXY(la0);
     return { lat: la0 + (uy * t) / ky, lng: lo0 + (ux * t) / kx, kaynak: 'sokak-no' };
+}
+
+/* ---------- ÖĞRENİLEN KAPILAR (12-26) ----------
+   Anahtar: mahalle|sokak|kapı|site. Sokağı ve kapısı belli adreste SİTE adı anahtara girmez: aynı kapı bir gönderide "Güneş Sitesi", ötekinde
+   yalnız "No:12" yazılıyor, iki ayrı adres sayılıyordu. */
+function adresAnahtari(p) {
+    const kapili = p.sokakAd && p.kapi != null;
+    return [duz(p.mahalle || ''), duz(p.sokakAd || ''), `${p.kapi ?? ''}${p.kapiHarf || ''}`, kapili ? '' : duz(p.site || p.apt || '')].join('|');
+}
+/* Bir kapıyı ANLATAN adres mi? Yalnız mahallesi okunmuş etiketler aynı anahtarı paylaşır: birinin kapısı öğrenilse hepsi oraya giderdi,
+   sıralamada da tek durak sayılırlardı. */
+const kapiAnlatir = (p) => !!((p.sokakAd && p.kapi != null) || p.site || p.apt);
+/* İki yol adı aynı mı (tür sözcüğü ve yazım farkı önemsiz): "509. Sk." = "509 Sokak". Google "kısmi eşleşme" verirse başka sokağı reddetmek için. */
+const ayniYol = (a, b) => { const x = ayir(a)[0].replace(/ /g, ''), y = ayir(b)[0].replace(/ /g, ''); return !!x && x === y; };
+/* Adresin yerini daha önce gidilen kapılardan bulur. Dönen: { lat, lng, tam } — tam: aynı kapı · yakin: aynı sokakta iki yanı ya da yakın kapısı
+   biliniyor · yoksa aynı sokağın bilinen kapısı. OSM'de Kadınlar Denizi sokaklarının ancak %28'inin adı var; her gün gezilen sokak böyle öğrenilir. */
+function ogrenilenBul(ogrenilen, p) {
+    const a = adresAnahtari(p), tamKayit = ogrenilen[a];
+    if (tamKayit) return { lat: tamKayit.lat, lng: tamKayit.lng, tam: true };
+    const [mah, sok, , site] = a.split('|');
+    if (!sok) return null;   // sokaksız adres (site / apartman) yalnız birebir tutar
+    const kapiNo = p.kapi != null ? `${p.kapi}${p.kapiHarf || ''}` : null, ayni = [];
+    const mahalleler = new Set();
+    for (const [k, v] of Object.entries(ogrenilen)) {
+        const [m, s, n] = k.split('|');
+        if (s !== sok || (mah && m && m !== mah)) continue;
+        mahalleler.add(m);
+        if (kapiNo && n === kapiNo) return { lat: v.lat, lng: v.lng, tam: true };   // eski anahtar (siteli) ya da mahallesi yazılmamış etiket
+        if (/^\d+/.test(n)) ayni.push({ no: parseInt(n, 10), lat: v.lat, lng: v.lng });
+    }
+    if (!ayni.length || (!mah && mahalleler.size > 1)) return null;   // mahallesi yok, aynı adlı sokak iki mahallede: hangisi belli değil
+    if (p.kapi == null) { ayni.sort((x, y) => x.no - y.no); const o = ayni[ayni.length >> 1]; return { lat: o.lat, lng: o.lng, tam: false, yakin: false }; }
+    const alt = ayni.filter((x) => x.no <= p.kapi).sort((x, y) => y.no - x.no)[0], ust = ayni.filter((x) => x.no >= p.kapi).sort((x, y) => x.no - y.no)[0];
+    if (alt && ust && alt.no !== ust.no) {
+        const t = (p.kapi - alt.no) / (ust.no - alt.no);
+        return { lat: alt.lat + t * (ust.lat - alt.lat), lng: alt.lng + t * (ust.lng - alt.lng), tam: false, yakin: true };
+    }
+    const o = alt || ust;
+    return { lat: o.lat, lng: o.lng, tam: false, yakin: Math.abs(o.no - p.kapi) <= 10, site: site || '' };
+}
+/* YAPIŞTIRILAN KONUM: Google / Yandex / Apple'dan kopyalanan koordinat ya da bağlantı. Yandex'te sıra BOYLAM,ENLEM; ötekilerde enlem,boylam. */
+function konumOku(yazi) {
+    let s = String(yazi || '').trim();
+    if (!s) return null;
+    try { s = decodeURIComponent(s); } catch { /* bozuk kaçış: olduğu gibi */ }
+    const sayi = '(-?\\d{1,3}[.,]\\d{3,})';
+    const ver = (la, lo) => { const lat = Number(String(la).replace(',', '.')), lng = Number(String(lo).replace(',', '.'));
+        return Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : null; };
+    let m;
+    if (/yandex/i.test(s)) {
+        if ((m = s.match(/rtext=[^&]*~(-?\d+\.\d+),(-?\d+\.\d+)(?:&|$)/))) return ver(m[1], m[2]);                       // yol tarifi: enlem,boylam
+        for (const ad of ['whatshere\\[point\\]', 'poi\\[point\\]', 'pt', 'll'])   // işaretlenen nokta harita ortasından (ll) önce; boylam,enlem
+            if ((m = s.match(new RegExp(`(?:[?&]|^)${ad}=(-?\\d+\\.\\d+),(-?\\d+\\.\\d+)`)))) return ver(m[2], m[1]);
+        return null;
+    }
+    if ((m = s.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/))) return ver(m[1], m[2]);                                         // Google yer sayfası (iğnenin kendisi)
+    if ((m = s.match(/[?&](?:q|query|destination|daddr|ll|coordinate|sll)=(-?\d+\.\d+),\s*\+?(-?\d+\.\d+)/))) return ver(m[1], m[2]);
+    if ((m = s.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/))) return ver(m[1], m[2]);                                             // Google harita ortası
+    if ((m = s.match(/(\d{1,2})°\s*(\d{1,2})['′]\s*([\d.,]+)["″]?\s*N[\s,]*(\d{1,3})°\s*(\d{1,2})['′]\s*([\d.,]+)["″]?\s*E/i))) {
+        const d = (a, b, c) => Number(a) + Number(b) / 60 + Number(String(c).replace(',', '.')) / 3600;
+        return ver(d(m[1], m[2], m[3]), d(m[4], m[5], m[6]));
+    }
+    if ((m = s.match(new RegExp(`(?:^|[^\\d.])${sayi}\\s*[,;/ ]\\s*${sayi}(?:$|[^\\d.])`)))) return ver(m[1], m[2]);
+    return null;
+}
+/* Barkodun kendisi SAKLANMAZ: 53 bitlik karması tutulur (paketi yeniden okutunca sıra numarasını bulmaya yeter, numaraya geri çevrilemez). */
+function karma(s) {
+    let a = 0xdeadbeef, b = 0x41c6ce57;
+    for (const c of String(s)) { const k = c.codePointAt(0); a = Math.imul(a ^ k, 2654435761); b = Math.imul(b ^ k, 1597334677); }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
 }
 
 /* ---------- yol ağı (yol.json) ---------- */
@@ -553,7 +655,7 @@ function kesinCoz(C, N, { donus = false } = {}) {
     return sira.reverse();
 }
 
-kok.KargoCekirdek = { duz, hafif, ayir, lev, benzerlik, mesafe, paketlereBol, etiketCoz, satirlariSec, asilParca, sozlukKur, mahalleEsle,
+kok.KargoCekirdek = { kapiAnlatir, ayniYol, adresAnahtari, ogrenilenBul, konumOku, karma, duz, hafif, ayir, lev, benzerlik, mesafe, paketlereBol, etiketCoz, satirlariSec, asilParca, sozlukKur, mahalleEsle,
     sokakEsle, etiketiSozlukle, sokakKonumu, agKur, yaslan, matrisKur, rotaCoz, rotaMaliyeti, kesinCoz, tohumluRastgele };
 if (typeof module !== 'undefined' && module.exports) module.exports = kok.KargoCekirdek;
 })(typeof window !== 'undefined' ? window : globalThis);
