@@ -118,6 +118,8 @@ html:not(.yerel) .yalniz-yerel, .yerel .yalniz-web { display: none !important; }
     font: 800 13px/1 -apple-system, sans-serif; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
 .isaret.cikis { background: #1e1a17; }
 .isaret.bitti { background: #15803d; }
+.isaret.cok { width: max-content; min-width: 30px; padding: 0 7px; position: relative; left: 50%; transform: translateX(-50%); white-space: nowrap; }   /* aynı noktadaki duraklar: "3–5" */
+.isaret-yer { position: absolute; width: 30px; height: 30px; }
 .balon { color: #1f1f1f; font-size: .95rem; line-height: 1.35; }
 .g-kaynak { font-weight: 400; font-size: 12px; letter-spacing: normal; white-space: nowrap; }
 .alt-menu { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-template-columns: repeat(4, 1fr);
@@ -139,6 +141,7 @@ dialog h3 { margin: 0; font-size: 1.1rem; }
 .anahtar input { width: 24px; height: 24px; accent-color: var(--turuncu); }
 .bilgi { margin: 0; font-size: .85rem; color: var(--soluk); }
 .atif { text-align: center; color: var(--soluk); font-size: .75rem; padding: 4px 16px 12px; }
+.atif a { color: inherit; }
 .sakli { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 details.yardim summary, .uyari details summary { font-weight: 650; cursor: pointer; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 12px; list-style: none; }
 details.yardim summary::-webkit-details-marker, .uyari details summary::-webkit-details-marker { display: none; }
@@ -256,7 +259,7 @@ code { background: var(--cizgi); padding: 1px 5px; border-radius: 6px; font-size
         <div id="haritaG" role="application" aria-label="Rota haritası" hidden></div>
     </section>
 </main>
-<p class="atif"><span id="gAtif" hidden>Adreslerin yeri: <span class="g-kaynak" translate="no">Google Maps</span><br></span>Yol verisi © OpenStreetMap katkıcıları (ODbL) · <span id="veriTarih"></span></p>
+<p class="atif"><span id="gAtif" hidden>Adreslerin yeri: <span class="g-kaynak" translate="no">Google Maps</span><br></span>Yol verisi © OpenStreetMap katkıcıları (ODbL) · <span id="veriTarih"></span><br>Bazı sokak ve kapı yerleri: Overture Maps Foundation, Meta, Microsoft (<a href="lisans-cdla.txt">CDLA-Permissive-2.0</a>)</p>
 
 <nav class="alt-menu" role="tablist" aria-label="Bölümler">
     <button role="tab" data-sekme="yukle" aria-selected="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>Yükle</button>

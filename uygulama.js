@@ -77,14 +77,14 @@ function konumAl() {
 /* ---------- etiketten paket ---------- */
 function paketOlustur(no, metin) {
     const e = K.etiketCoz(metin);
-    const s = K.etiketiSozlukle(soz, e);
+    const s = K.etiketiSozlukle(soz, e, ayar.bolge);
     ham.set(no, metin);
     const adresVar = !!(s.sokak || s.sokakAd || e.site || e.apt);
     return { no, mahalle: s.mahalle?.ad || (adresVar ? ayar.bolge : '') || null, sokakId: s.sokak ? s.sokak.i : null, sokakAd: s.sokak?.ad || s.sokakAd || null, tur: s.tur || '',
         kapi: e.kapi, kapiHarf: e.kapiHarf || '', daire: e.daire, kat: e.kat, blok: e.blok, site: e.site, apt: e.apt, takipSon: e.takipSon,
         barkodlar: [], konum: null, durum: 'bekliyor', sira: null };
 }
-/* ---------- konumlama: öğrenilen kapı → Google (kapı) → komşu kapı → OSM sokağı → öğrenilen sokak → mahalle merkezi ---------- */
+/* ---------- konumlama: öğrenilen kapı → Google (kapı) → komşu kapı → bilinen kapı numarası (OSM, işletme kayıtları) → öğrenilen sokak → sokağın ortası → mahalle merkezi ---------- */
 /* GOOGLE ADRES ARAMASI v4 (30.03.2026'dan beri asıl sürüm; kartsız deneme anahtarı yalnız bunu açar). Belge: …/geocoding/geocoding · …/geocoding-v4-migrate
    Alan listesi ile anahtar adres satırında gider: özel başlık her adres için ayrı bir ön istek doğurur, 100 adreste bekleme ikiye katlanırdı. */
 const googleSayisi = () => { const ay = bugun().slice(0, 7); if (googleSayac.ay !== ay) googleSayac = { ay, n: 0 }; return googleSayac.n; };
@@ -120,7 +120,7 @@ async function googleKodla(adres, p) {
     } catch { googleDurum = 'bağlantı kurulamadı'; return null; }
 }
 async function konumla(p) {
-    const a = anahtar(p), yer = (x, kaynak) => { p.konum = { lat: x.lat, lng: x.lng, kaynak, ...(x === g ? { g: 1 } : {}) }; };   // g: yer Google'dan (haritada gösterme kuralı)
+    const a = anahtar(p), yer = (x, kaynak, ek) => { p.konum = { lat: x.lat, lng: x.lng, kaynak, ...(x === g ? { g: 1 } : {}), ...ek }; };   // g: yer Google'dan (haritada gösterme kuralı) · acik: işletme kaydından
     let g = null;
     const o = K.ogrenilenBul(ogrenilen, p);
     if (o?.tam) return yer(o, 'ogrenildi');
@@ -132,11 +132,14 @@ async function konumla(p) {
     }
     if (g?.kalite === 'kapi') return yer(g, 'kapi');
     if (o?.yakin) return yer(o, 'komsu');
-    const k = p.sokakId != null ? K.sokakKonumu(soz.sokaklar[p.sokakId], p.kapi) : null;
-    if (k?.kaynak === 'sokak-no') return yer(k, 'sokakno');
+    const sk = p.sokakId != null ? soz.sokaklar[p.sokakId] : null, k = sk ? K.sokakKonumu(sk, p.kapi) : null;
+    const zayif = sk?.acik === 1;   // sokağı tek bir işletme kaydı biliyor (ölçüm: dörtte biri yanlış yerde) → "yaklaşık", kurye bakar
+    if (k?.kaynak === 'sokak-no' && !zayif) return yer(k, 'sokakno');
     if (g?.kalite === 'sokak') return yer(g, 'sokak');
     if (o) return yer(o, 'sokak');       // bu sokakta bir kapı biliniyor (uzak numara)
-    if (k) return yer(k, 'sokak');
+    if (k) return zayif ? yer(k, 'yaklasik', { acik: 1 }) : yer(k, 'sokak');
+    const ks = p.sokakAd && p.sokakId == null ? K.komsuSokak(soz, p.sokakAd, p.mahalle) : null;
+    if (ks) return yer(ks, 'yaklasik', { acik: 1 });   // 514. Sokak haritada yok: 509 ile 519'un orası
     if (g) return yer(g, 'yaklasik');    // Google yalnız mahalleyi buldu
     const m = soz.mahalleler.find((x) => x.ad === p.mahalle);
     if (m && m.lat != null) return yer(m, 'mahalle');
@@ -290,8 +293,8 @@ function uyariCiz() {
     if (gun.tarih !== bugun()) h += `<div class="uyari"><b>Bu liste ${kac(gun.tarih)} tarihli.</b> Yeni gün için Ayarlar → Günü bitir.</div>`;
     if (gun.ornek) h += '<div class="uyari"><b>Örnek liste.</b> Adlar ve numaralar uydurma; çıkış noktası örnek. Gerçek gün için Ayarlar → Günü bitir.</div>';
     if (yok.length + kaba.length + net.length) {
-        const n = yok.length + kaba.length, anahtarOner = n >= 3 && !ayar.googleAnahtar;   // birkaç adres elle düzeltilir; çoğu kabaysa asıl eksik anahtar
-        h += `<div class="uyari${yok.length ? ' hata' : ''}">${n ? `<b>${n} paketin yeri belli değil.</b> ${yok.length ? `${yok.length} paket sıraya girmedi` : ''}${yok.length && kaba.length ? ', ' : ''}${kaba.length ? `${kaba.length} paket mahallenin ortasında duruyor` : ''}. ` : ''}${net.length ? `<b>${net.length} paketin adresi net okunamadı.</b> Etikete bir bak.` : ''}
+        const yakl = kaba.filter((p) => p.konum.kaynak === 'yaklasik').length, orta = kaba.length - yakl, n = yok.length + orta, anahtarOner = n + yakl >= 3 && !ayar.googleAnahtar;   // birkaç adres elle düzeltilir; çoğu kabaysa asıl eksik anahtar
+        h += `<div class="uyari${yok.length ? ' hata' : ''}">${n ? `<b>${n} paketin yeri belli değil.</b> ${yok.length ? `${yok.length} paket sıraya girmedi` : ''}${yok.length && orta ? ', ' : ''}${orta ? `${orta} paket mahallenin ortasında duruyor` : ''}. ` : ''}${yakl ? `<b>${yakl} paketin yeri yaklaşık.</b> ` : ''}${net.length ? `<b>${net.length} paketin adresi net okunamadı.</b> Etikete bir bak.` : ''}
             ${anahtarOner ? '<p style="margin:8px 0 0">Google anahtarı girersen bunların çoğu kendiliğinden bulunur.</p><button class="dugme ana genis" id="anahtaraGit" style="margin-top:10px">Google anahtarı gir</button>' : ''}
             <button class="dugme${anahtarOner ? '' : ' ana'} genis" id="sirayla" style="margin-top:10px">Sırayla düzelt</button>
             <details><summary>Listeyi göster</summary><div class="yigin">${[...yok, ...kaba, ...net].map(duzeltSatiri).join('')}</div></details></div>`;
@@ -422,18 +425,30 @@ function leafletYukle() {
 /* HANGİ HARİTA: Google'ın bulduğu yer Google dışındaki bir haritada GÖSTERİLEMEZ (Maps Service Specific Terms 6.2), haritasız kullanılabilir (6.1).
    Listede Google'dan gelen yer varsa Google haritası (aynı anahtar, ayda 10.000 açılış ücretsiz) · o açılamazsa zeminsiz nokta çizimi ·
    Google'dan gelen yer yoksa OpenStreetMap. Elle seçimde Google haritası yoksa OSM üstünde yalnız Google'dan GELMEYEN noktalar durur. */
-const googledan = (p) => !!p?.konum && (!!p.konum.g || p.konum.kaynak === 'kapi' || p.konum.kaynak === 'yaklasik');
+const googledan = (p) => !!p?.konum && (!!p.konum.g || p.konum.kaynak === 'kapi' || (p.konum.kaynak === 'yaklasik' && !p.konum.acik));
 const googleVar = () => !!(ayar.cikis?.g || gun?.rota?.cikis?.g || gun?.paketler.some(googledan));
-function haritaNoktalari() {   // [{ lat, lng, yazi, sinif, baslik, alt, g }] — ilki çıkış
+function haritaNoktalari() {   // [{ lat, lng, no, yazi, sinif, baslik, alt, g }] — ilki çıkış, sonra rota sırası
     const r = gun?.rota, c = r?.cikis || ayar.cikis, n = [];
     if (c) n.push({ lat: c.lat, lng: c.lng, yazi: 'Ç', sinif: ' cikis', baslik: 'Çıkış noktası', alt: '', g: !!c.g });
     for (const d of r?.duraklar || []) {
         const ps = durakPaketleri(d), p = ps[0]; if (!p) continue;
-        n.push({ lat: d.konum.lat, lng: d.konum.lng, yazi: String(d.no), sinif: bekliyor(d) ? '' : ' bitti', baslik: `${d.no}. ${satir1(p)}`, alt: satir2(p), g: ps.some(googledan) });
+        n.push({ lat: d.konum.lat, lng: d.konum.lng, no: d.no, yazi: String(d.no), sinif: bekliyor(d) ? '' : ' bitti', baslik: `${d.no}. ${satir1(p)}`, alt: satir2(p), g: ps.some(googledan) });
     }
     return n;
 }
-const balon = (x) => `<div class="balon"><b>${kac(x.baslik)}</b>${x.alt ? `<br>${kac(x.alt)}` : ''}</div>`;
+/* AYNI NOKTAYA DÜŞEN DURAKLAR (kapısı bilinmeyen aynı sokak): üst üste binen işaretlerin yalnız sonuncusu görünüyordu (12-26) → tek işaret:
+   "3–5", ardışık değilse "3, 9" ya da "3 +2". Bekleyen varsa bitenler sayılmaz; balonda hepsi yazar. Rota çizgisi yine bütün duraklardan geçer. */
+function isaretler(n) {
+    const yer = new Map();
+    for (const x of n) { const k = `${x.no ? '' : 'Ç'}${x.lat.toFixed(5)},${x.lng.toFixed(5)}`; if (yer.has(k)) yer.get(k).push(x); else yer.set(k, [x]); }
+    return [...yer.values()].map((l) => {
+        if (l.length === 1) return l[0];
+        const bek = l.filter((x) => !x.sinif), s = bek.length ? bek : l, no = s.map((x) => x.no), son = no[no.length - 1], ardisik = son - no[0] === no.length - 1;
+        return { ...s[0], coklu: l, sinif: s[0].sinif + (s.length > 1 ? ' cok' : ''), yazi: s.length === 1 ? s[0].yazi : ardisik ? `${no[0]}–${son}` : s.length === 2 ? `${no[0]}, ${son}` : `${no[0]} +${s.length - 1}` };
+    });
+}
+const isaretHtml = (x) => `<div class="isaret${x.sinif}" data-durak="${(x.coklu || [x]).map((y) => y.no || 'c').join(' ')}">${kac(x.yazi)}</div>`;
+const balon = (x) => { const l = x.coklu || [x]; return `<div class="balon">${l.slice(0, 8).map((y) => `<b>${kac(y.baslik)}</b>${y.alt ? `<br>${kac(y.alt)}` : ''}`).join('<br>')}${l.length > 8 ? `<br>… ${l.length - 8} durak daha` : ''}</div>`; };
 const haritaSecildi = (lat, lng) => { if (!secimIstegi) return; const f = secimIstegi; secimIstegi = null; secimYazi = ''; f(lat, lng); };
 let secimYazi = '', cizimSirasi = 0;
 async function haritaCiz() {
@@ -461,7 +476,7 @@ function leafletCiz(n, zemin) {
     harita.invalidateSize({ animate: false });
     if (!harita.getSize().x) return;
     katman.clearLayers();
-    for (const x of n) L.marker([x.lat, x.lng], { icon: L.divIcon({ className: '', html: `<div class="isaret${x.sinif}">${kac(x.yazi)}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) }).bindPopup(balon(x)).addTo(katman);
+    for (const x of isaretler(n)) L.marker([x.lat, x.lng], { icon: L.divIcon({ className: '', html: isaretHtml(x), iconSize: [30, 30], iconAnchor: [15, 15] }) }).bindPopup(balon(x)).addTo(katman);
     const yol = n.map((x) => [x.lat, x.lng]);
     if (yol.length > 1 && !secimIstegi) L.polyline(yol, { color: '#FF5722', weight: 3, opacity: .7 }).addTo(katman);
     if (yol.length > 1 && !secimIstegi) harita.fitBounds(yol, { padding: [30, 30], animate: false });   // canlandırma sürerken sekme değişirse çizgi katmanı yarım ölçüyle hata veriyordu (12-26)
@@ -496,7 +511,7 @@ function googleCiz(G, n) {
         gKatman = googleIsaretleri(G); gKatman.setMap(gHarita);
     }
     gBalon.close();
-    gKatman.goster(n);
+    gKatman.goster(isaretler(n));
     gCizgi.setPath(secimIstegi ? [] : n.map((x) => ({ lat: x.lat, lng: x.lng })));
     if (n.length > 1 && !secimIstegi) { const b = new G.LatLngBounds(); for (const x of n) b.extend({ lat: x.lat, lng: x.lng }); gHarita.fitBounds(b, 30); }
 }
@@ -508,7 +523,7 @@ function googleIsaretleri(G) {
         if (!kutu) return;
         kutu.textContent = '';
         dugum = liste.map((x) => {
-            const el = document.createElement('div'); el.className = `isaret${x.sinif}`; el.style.position = 'absolute'; el.textContent = x.yazi;
+            const el = document.createElement('div'); el.className = 'isaret-yer'; el.innerHTML = isaretHtml(x);   // yer: 30 × 30, kaydırma onda; geniş işaret içinde ortalanır
             el.addEventListener('click', (e) => { if (secimIstegi) return; e.stopPropagation(); gBalon.setContent(balon(x)); gBalon.setPosition({ lat: x.lat, lng: x.lng }); gBalon.open(gHarita); });
             kutu.appendChild(el); return [el, x];
         });
@@ -687,7 +702,7 @@ function cikisYap(lat, lng, ad, g = false) {
 function ornekMetin() {
     const rnd = K.tohumluRastgele(window.__kargoTohum ?? (Date.now() % 100000));   // sınama sabit tohum verebilir
     const kd = soz.mahalleler.findIndex((m) => m.ad === 'Kadınlar Denizi'), tr = soz.mahalleler.findIndex((m) => m.ad === 'Türkmen');
-    const sokaklar = soz.sokaklar.filter((s) => s.e.length && (s.m[0] === kd || s.m[0] === tr) && s.t && s.t !== 'site');
+    const sokaklar = soz.sokaklar.filter((s) => s.e?.length && (s.m[0] === kd || s.m[0] === tr) && s.t && s.t !== 'site');
     const satirlar = [];
     for (let i = 1; i <= 24; i++) {
         const s = sokaklar[Math.floor(rnd() * sokaklar.length)];
@@ -982,9 +997,9 @@ async function ac() {
     $('#tarih').textContent = new Date().toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' });
     document.documentElement.classList.toggle('yerel', !!yerel);   // iPhone uygulaması: kamera düğmeleri görünür, kestirme anlatımı gizlenir
     try {
-        const [y, s] = await Promise.all([fetch('yol.json').then((r) => r.json()), fetch('sokak.json').then((r) => r.json())]);
-        ag = K.agKur(y); soz = K.sozlukKur(s);
-        $('#veriTarih').textContent = (s.tarih || '').replace('indirildi', 'veri');
+        const veri = (ad) => fetch(ad).then((r) => r.json()), [y, s, a] = await Promise.all([veri('yol.json'), veri('sokak.json'), veri('acik.json').catch(() => null)]);
+        ag = K.agKur(y); soz = K.sozlukKur(s, a);   // a: işletme kayıtlarından sokak ve kapı yerleri; gelmezse araç yine çalışır
+        $('#veriTarih').textContent = (s.tarih || '').replace('indirildi', 'veri').replace(/ \d\d:\d\d$/, '');
     } catch (e) {
         $('#yukleniyor').textContent = 'Harita verisi yüklenemedi. İnternet bağlantısını kontrol edip sayfayı yenile.'; return;
     }

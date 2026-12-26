@@ -226,9 +226,15 @@ function etiketCoz(metin) {
 }
 
 /* ---------- sözlük (sokak.json) ---------- */
-function sozlukKur(veri) {
+/* acik (acik.json, isteğe bağlı): işletme kayıtlarından çıkan kapı numaraları ve OSM'de adı olmayan sokaklar — araclar/acik-hazirla.mjs */
+const kapiAc = (d) => { const l = []; for (let j = 0; j + 2 < (d || []).length; j += 3) l.push({ no: d[j], lat: d[j + 1] / 1e5, lng: d[j + 2] / 1e5 }); return l; };
+function sozlukKur(veri, acik) {
     const mahalleler = veri.mahalleler.map(m => ({ ...m, kb: m.k.replace(/ /g, '') }));
     const sokaklar = veri.sokaklar.map((s, i) => ({ ...s, i, kb: kanon(s.k.split(' ')) }));
+    /* "Kadınlar Denizi 4. Sokak" etikette "Kadınlar Denizi Mah. 4. Sok." diye yazılıyor: mahalle adıyla başlayan numaralı sokak o mahallede numarasıyla da aranır. */
+    for (const s of sokaklar) for (const m of mahalleler) { const x = s.k.startsWith(m.k + ' ') ? s.k.slice(m.k.length + 1) : ''; if (/^\d+( \d+)*$/.test(x)) s.kisa = { m: m.k, kb: kanon(x.split(' ')) }; }
+    for (const [i, k, d] of acik?.kapi || []) if (sokaklar[i]?.k === k) sokaklar[i].kp = kapiAc(d);   // sözlük yenilenip sıra kaydıysa eşleşme düşer
+    for (const s of acik?.sokak || []) sokaklar.push({ ...s, i: sokaklar.length, kb: kanon(s.k.split(' ')), kp: kapiAc(s.kp), acik: s.n });
     return { mahalleler, sokaklar, tarih: veri.tarih };
 }
 function mahalleEsle(soz, adaylar, A) {
@@ -256,10 +262,11 @@ function sokakEsle(soz, kelime, tur, mahalle) {
         const c = kanon(kelime.slice(-n));
         if (c.length < 2 && !/^\d+$/.test(c)) continue;   // "1. Sokak": tek haneli numara da aday
         for (const s of soz.sokaklar) {
-            let b = benzerlik(c, s.kb);
+            const kisa = !!s.kisa && mahalle?.k === s.kisa.m && c === s.kisa.kb;
+            let b = kisa ? 1 : benzerlik(c, s.kb);
             if (b < 0.78) continue;
-            if (tur && s.t) b += tur === s.t ? 0.05 : -0.06;
-            if (mahalle) b += s.m.includes(mahalle.i) ? (s.m[0] === mahalle.i ? 0.1 : 0.06) : -0.15;
+            if (tur && s.t) b += tur === s.t ? 0.05 : s.acik ? -0.25 : -0.06;   // işletme kaydında "Kahramanlar Sk." yazan, haritadaki Kahramanlar Caddesi'nin önüne geçmesin
+            if (mahalle) b += kisa || s.m.includes(mahalle.i) ? (kisa || s.m[0] === mahalle.i ? 0.1 : 0.06) : s.acik || /^\d{1,2}$/.test(c) ? -0.35 : -0.15;   // "4. Sokak" her mahallede var, başka mahalleninki alınmaz; açık kayıttan gelen sokak yalnız kendi mahallesinde geçerli
             sonuclar.push({ s, b, n });
         }
         if (sonuclar.some(x => x.b >= 0.95)) break;   // uzun ad tam tuttuysa kısa son ekleri deneme
@@ -267,23 +274,53 @@ function sokakEsle(soz, kelime, tur, mahalle) {
     sonuclar.sort((x, y) => y.b - x.b);
     return sonuclar;
 }
-function etiketiSozlukle(soz, p) {
-    const mahalle = mahalleEsle(soz, p._mahAday, p._A);
-    if (mahalle) mahalle.i = soz.mahalleler.indexOf(mahalle);
+/* bolge: etikette mahalle yazmıyorsa sokak ayarlardaki bölgede aranır. O da yoksa ve aynı ad ayrı yerlerde varsa ("4. Sokak" her mahallede)
+   TAHMİN EDİLMEZ: ilk bulunan alınınca paket başka mahalleye gidiyordu. */
+function etiketiSozlukle(soz, p, bolge) {
+    const mahalle = mahalleEsle(soz, p._mahAday, p._A), aranan = mahalle || soz.mahalleler.find((m) => m.ad === bolge) || null;
+    if (aranan) aranan.i = soz.mahalleler.indexOf(aranan);
+    const yeri = (x) => ({ lat: x.o[0] / 1e5, lng: x.o[1] / 1e5 }), belirsiz = (s) => !aranan && s.some((x) => x.b > s[0].b - 0.01 && mesafe(yeri(x.s), yeri(s[0].s)) > 500);
     let sokak = null, sokakAd = null, tur = '';
     // kapı numarasına en yakın (en son yazılan) yol önce: "Mah. Cadde Sokak No" düzeninde kapı sokağa aittir
     // aday sırası: kapı numarasından ("no") ÖNCE gelen yollar sondan başa, sonra kalanlar — kapı, no'dan hemen önceki yola aittir
     const sira = [...p.sokaklar].sort((a, b) => ((p._noIdx >= 0 && a.ti > p._noIdx) - (p._noIdx >= 0 && b.ti > p._noIdx)) || b.ti - a.ti);
     for (const y of sira) {
-        const s = sokakEsle(soz, y.kelime, y.tur, mahalle);
-        if (s.length && s[0].b >= 0.82) { sokak = s[0].s; sokakAd = sokak.ad; tur = y.tur; break; }
+        const s = sokakEsle(soz, y.kelime, y.tur, aranan);
+        if (s.length && s[0].b >= 0.82 && !belirsiz(s)) { sokak = s[0].s; sokakAd = sokak.ad; tur = y.tur; break; }
         if (!sokakAd) { sokakAd = asilParca(p._asil, y.kelime.join(' ') + ' ' + ({ sokak: 'sk', cadde: 'cad', bulvar: 'blv', yol: 'yolu', meydan: 'meydani', cikmaz: 'cikmazi', yokus: 'yokusu' }[y.tur] || '')); tur = y.tur; }
     }
     return { mahalle, sokak, sokakAd, tur };
 }
 
-// Sokak üzerinde kapı numarasının yeri: OSM kapı noktaları TUTARLIYSA doğrusal ara değer, değilse sokağın orta noktası.
+/* KOMŞU NUMARALI SOKAK: numaralı sokaklar yan yana verilmiş. Bırak-bir-dışarı ölçümü (12-26, 62 sokak): aynı mahallede en çok 5 uzaktaki
+   numaranın yeri ortanca 233 m, mahalle ortası 637 m. Birkaç komşunun ortası Kadınlar Denizi'nde daha kötü çıktı (1327 m) → yalnız EN YAKIN numara,
+   yalnız AYNI mahalle, en çok 10 uzakta. Adı haritada olmayan "514. Sokak" 509'un oraya konur; "yaklaşık" görünür. */
+function komsuSokak(soz, sokakAd, mahalleAd) {
+    const [cek, tur] = ayir(sokakAd || ''), no = /^(\d{3,4})(?: \d+)?$/.exec(cek)?.[1], mi = soz.mahalleler.findIndex((m) => m.ad === mahalleAd);
+    if (!no || mi < 0 || (tur && tur !== 'sokak')) return null;
+    let en = null;
+    for (const s of soz.sokaklar) {
+        const n = s.t === 'sokak' && s.m.includes(mi) && /^(\d{3,4})(?: \d+)?$/.exec(s.k)?.[1]; if (!n) continue;
+        const f = Math.abs(n - no) + (s.acik === 1 ? 0.5 : 0);   // eşitlikte haritadaki sokak, tek kayıtla bilinenin önünde
+        if (f <= 10 && (!en || f < en.f)) en = { f, lat: s.o[0] / 1e5, lng: s.o[1] / 1e5 };
+    }
+    return en && { lat: en.lat, lng: en.lng };
+}
+// Numarası bilinen kapılardan yer: aynı kapı · iki komşu kapının arası · tek yanda en çok 10 numara uzaktaki kapı. kp: numaraya göre sıralı.
+function acikKapi(kp, kapi) {
+    if (kapi == null || !kp?.length) return null;
+    let alt = null, ust = null;
+    for (const k of kp) { if (k.no === kapi) return { lat: k.lat, lng: k.lng, tur: 'ayni' }; if (k.no < kapi) alt = k; else { ust = k; break; } }
+    if (alt && ust) { const t = (kapi - alt.no) / (ust.no - alt.no); return { lat: alt.lat + t * (ust.lat - alt.lat), lng: alt.lng + t * (ust.lng - alt.lng), tur: 'arasi' }; }
+    const y = alt || ust;
+    return Math.abs(y.no - kapi) <= 10 ? { lat: y.lat, lng: y.lng, tur: 'yakin' } : null;
+}
+// Sokak üzerinde kapı numarasının yeri: OSM kapı noktaları TUTARLIYSA doğrusal ara değer, sonra açık kayıtların kapıları, değilse sokağın orta noktası.
 function sokakKonumu(s, kapi) {
+    const o = osmKonumu(s, kapi), a = o.kaynak === 'sokak' ? acikKapi(s.kp, kapi) : null;
+    return a ? { lat: a.lat, lng: a.lng, kaynak: 'sokak-no' } : o;
+}
+function osmKonumu(s, kapi) {
     const orta = { lat: s.o[0] / 1e5, lng: s.o[1] / 1e5, kaynak: 'sokak' };
     if (kapi == null || !s.kn || s.kn.length < 2) return orta;
     const kn = s.kn.filter((x, i, d) => d.findIndex(y => y[0] === x[0]) === i);
@@ -674,7 +711,7 @@ function kesinCoz(C, N, { donus = false } = {}) {
     return sira.reverse();
 }
 
-kok.KargoCekirdek = { kapiAnlatir, ayniYol, ayniYerAdi, googleKalitesi, adresAnahtari, ogrenilenBul, konumOku, karma, duz, hafif, ayir, lev, benzerlik, mesafe, paketlereBol, etiketCoz, satirlariSec, asilParca, sozlukKur, mahalleEsle,
+kok.KargoCekirdek = { kapiAnlatir, ayniYol, ayniYerAdi, googleKalitesi, adresAnahtari, ogrenilenBul, konumOku, karma, duz, hafif, ayir, lev, benzerlik, mesafe, paketlereBol, etiketCoz, satirlariSec, asilParca, sozlukKur, mahalleEsle, kanon, acikKapi, osmKonumu, komsuSokak,
     sokakEsle, etiketiSozlukle, sokakKonumu, agKur, yaslan, matrisKur, rotaCoz, rotaMaliyeti, kesinCoz, tohumluRastgele };
 if (typeof module !== 'undefined' && module.exports) module.exports = kok.KargoCekirdek;
 })(typeof window !== 'undefined' ? window : globalThis);
