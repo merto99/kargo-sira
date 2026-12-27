@@ -1,7 +1,7 @@
 /* Kargo Sırası — çevrimdışı kabuk. Sürüm değişince eski önbellek silinir. Google / harita karoları önbelleğe ALINMAZ (ağdan). */
-const SURUM = 'kargo-sira-7';
-const OKUYUCU = 'kargo-okuyucu-7';   // yazı okuyucu (~6 MB): dosyaları değişmez, sayfa sürümüyle birlikte yeniden inmesin
-const KABUK = ['./', 'index.html', 'cekirdek.js', 'uygulama.js', 'yol.json', 'sokak.json', 'acik.json', 'manifest.webmanifest',
+const SURUM = 'kargo-sira-8';
+const OKUYUCU = 'kargo-okuyucu-8';   // yazı okuyucunun dosyaları (~6 MB): sayfa sürümüyle birlikte yeniden inmesin; dosyalar değişince bu ad da artar
+const KABUK = ['./', 'index.html', 'cekirdek.js', 'uygulama.js', 'okuyucu.js', 'yol.json', 'sokak.json', 'acik.json', 'manifest.webmanifest',
     'kutuphane/leaflet.js', 'kutuphane/leaflet.css', 'simge-180.png', 'simge-192.png', 'simge-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(SURUM).then((c) => c.addAll(KABUK)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {

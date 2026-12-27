@@ -191,7 +191,6 @@ code { background: var(--cizgi); padding: 1px 5px; border-radius: 6px; font-size
             <button class="dugme ana genis buyuk" id="gSec">Görüntüleri seç</button>
             <input type="file" id="gDosya" accept="image/*" multiple hidden aria-label="Ekran görüntüsü ya da etiket fotoğrafı">
             <div class="ayrac"><span>ya da yazıyı yapıştır</span></div>
-            <a class="dugme genis yalniz-ios" id="kestirmeAc" href="shortcuts://run-shortcut?name=Kargo%20Yaz%C4%B1">Kargo Yazı kestirmesini çalıştır</a>
             <textarea id="metin" placeholder="Okunan yazı buraya gelir; elle de yapıştırabilirsin." aria-label="Etiket yazısı" style="min-height:96px"></textarea>
             <button class="dugme genis buyuk" id="sirala">Yapıştır ve sırala</button>
         </div>
@@ -212,7 +211,8 @@ code { background: var(--cizgi); padding: 1px 5px; border-radius: 6px; font-size
             <p class="ipucu" id="tekSayac" role="status"></p>
         </div>
         <details class="kart yardim yalniz-web yalniz-ios">
-            <summary>Kargo Yazı kestirmesi nasıl kurulur? (bir kez)</summary>
+            <summary>Fotoğraflar okunmuyorsa: Kargo Yazı kestirmesi</summary>
+            <p class="ipucu">Yazıyı iPhone'un kendi okuyucusuyla çıkarır. Bir kez kurulur.</p>
             <ol class="adim">
                 <li><b>Kestirmeler</b> uygulamasını aç → sağ üstte <b>+</b>.</li>
                 <li>Eylem ara: <b>Fotoğrafları Seç</b> → altındaki <b>Birden Fazla Seç</b>'i aç.</li>
@@ -223,6 +223,7 @@ code { background: var(--cizgi); padding: 1px 5px; border-radius: 6px; font-size
                 <li>Tekrarın DIŞINA (altına): <b>Metni Birleştir</b> (Tekrar Sonuçları, ayırıcı: Yeni Satır) → <b>Panoya Kopyala</b>.</li>
                 <li>Adını <b>Kargo Yazı</b> koy. Sabah: fotoğrafları çek → “Kargo Yazı'yı çalıştır” → fotoğrafları seç → buraya dön, “Yapıştır ve sırala”.</li>
             </ol>
+            <a class="dugme genis" id="kestirmeAc" href="shortcuts://run-shortcut?name=Kargo%20Yaz%C4%B1">Kargo Yazı'yı çalıştır</a>
             <p class="bilgi">Yazı okuma iPhone'un kendi içinde yapılır; internet gerekmez. Alıcının adı ve telefonu bu sayfada saklanmaz.</p>
         </details>
         <button class="dugme genis" id="ornekle">Örnek etiketlerle dene</button>
@@ -269,7 +270,7 @@ code { background: var(--cizgi); padding: 1px 5px; border-radius: 6px; font-size
         <div id="haritaG" role="application" aria-label="Rota haritası" hidden></div>
     </section>
 </main>
-<p class="atif"><span id="gAtif" hidden>Adreslerin yeri: <span class="g-kaynak" translate="no">Google Maps</span><br></span>Yol verisi © OpenStreetMap katkıcıları (ODbL) · <span id="veriTarih"></span><br>Bazı sokak ve kapı yerleri: Overture Maps Foundation, Meta, Microsoft (<a href="lisans-cdla.txt">CDLA-Permissive-2.0</a>)</p>
+<p class="atif"><span id="gAtif" hidden>Adreslerin yeri ve yol süreleri: <span class="g-kaynak" translate="no">Google Maps</span><br></span>Yol verisi © OpenStreetMap katkıcıları (ODbL) · <span id="veriTarih"></span><br>Bazı sokak ve kapı yerleri: Overture Maps Foundation, Meta, Microsoft (<a href="lisans-cdla.txt">CDLA-Permissive-2.0</a>)</p>
 
 <nav class="alt-menu" role="tablist" aria-label="Bölümler">
     <button role="tab" data-sekme="yukle" aria-selected="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>Yükle</button>

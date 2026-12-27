@@ -1,0 +1,18 @@
+Kargo Sırası — yazı okuyucunun dosyaları
+
+bul.onnx.gz    PP-OCRv6 tiny, metin bulma modeli. Değiştirilmedi (yalnız sıkıştırıldı).
+oku.onnx.gz    PP-OCRv6 tiny, metin okuma modeli. DEĞİŞTİRİLDİ: son katmandaki 6.906 harf sınıfından
+               yalnız Latin / Türkçe harfler, rakamlar ve noktalama (165 sınıf) bırakıldı; öteki
+               ağırlıklar aynıdır.
+okuyucu.json   Bırakılan harflerin listesi ve dosya boyları.
+               Kaynak: PaddleOCR (https://github.com/PaddlePaddle/PaddleOCR), Copyright (c) PaddlePaddle Authors.
+               ONNX'e çevrilmiş hâli: https://huggingface.co/snowfluke/ppu-paddle-ocr-models
+               Lisans: Apache License 2.0 (LISANS-Apache-2.0.txt)
+
+ort.js         ONNX Runtime Web 1.18.0 (yalnız kaynak haritası satırı çıkarıldı).
+ort.wasm.gz    ONNX Runtime Web 1.18.0, ort-wasm-simd.wasm (sıkıştırıldı).
+               Kaynak: https://github.com/microsoft/onnxruntime, Copyright (c) Microsoft Corporation.
+               Lisans: MIT (LISANS-MIT-onnxruntime.txt). Üçüncü taraf bildirimleri:
+               https://github.com/microsoft/onnxruntime/blob/v1.18.0/ThirdPartyNotices.txt
+
+Satır kesme ve harf çözme kodu (okuyucu.js) bu projenin kendisidir.
