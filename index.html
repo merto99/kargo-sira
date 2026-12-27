@@ -62,6 +62,8 @@ select { -webkit-appearance: none; appearance: none; padding-right: 36px; text-o
 label.alan input, label.alan select { color: var(--yazi); }   /* etiketin soluk rengi miras kalıyordu: yazılmış değer, boş kutunun ipucu gibi görünüyordu */
 input::placeholder, textarea::placeholder { color: var(--soluk); opacity: 1; }
 .ipucu { color: var(--soluk); font-size: .9rem; margin: 0; }
+.ayrac { display: flex; align-items: center; gap: 12px; color: var(--soluk); font-size: .9rem; }
+.ayrac::before, .ayrac::after { content: ""; flex: 1; height: 1px; background: var(--cizgi); }
 h2 { font-size: 1.05rem; margin: 4px 0 0; }
 ol.adim { margin: 0; padding-left: 1.3em; display: flex; flex-direction: column; gap: 6px; }
 ol.adim b { font-weight: 650; }
@@ -104,7 +106,7 @@ ol.adim b { font-weight: 650; }
 .adimlar > li { display: grid; grid-template-columns: 30px 1fr; gap: 10px; align-items: start; counter-increment: a; }
 .adimlar > li::before { content: counter(a); width: 30px; height: 30px; border-radius: 15px; background: var(--turuncu); color: var(--turuncu-yazi); display: grid; place-items: center; font-weight: 800; }
 .adimlar > li > div { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-top: 3px; }
-html:not(.yerel) .yalniz-yerel, .yerel .yalniz-web { display: none !important; }
+html:not(.yerel) .yalniz-yerel, .yerel .yalniz-web, html:not(.ios) .yalniz-ios, .ios .ios-disi { display: none !important; }
 .ara { color: var(--soluk); font-size: .82rem; padding: 2px 0 2px 64px; font-variant-numeric: tabular-nums; }
 .paket-izgara { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
 .paket-kutu { border: 1px solid var(--cizgi); border-radius: 14px; background: var(--kart); padding: 8px; text-align: center; }
@@ -179,18 +181,19 @@ code { background: var(--cizgi); padding: 1px 5px; border-radius: 6px; font-size
             <h2>Sabah etiketleri</h2>
             <p class="ipucu">Kamerayı etikete tut. Ses gelince öbür pakete geç; numara ekranda yazar.</p>
             <button class="dugme ana genis buyuk" id="yTara">Etiketleri tara</button>
-            <button class="dugme genis" id="yFoto">Çekilmiş fotoğraflardan oku</button>
+            <button class="dugme genis" id="yFoto">Fotoğraf ya da ekran görüntüsü seç</button>
+            <p class="ipucu">Kurye uygulamasındaki listenin ekran görüntüleri de olur.</p>
         </div>
         <div class="kart yigin yalniz-web">
-            <h2>Sabah etiketleri</h2>
-            <ol class="adimlar">
-                <li><div>Kamera'yla etiketlerin fotoğrafını çek. Her pakete bir fotoğraf, adres net görünsün.</div></li>
-                <li><div>Fotoğrafları telefona okut.<a class="dugme genis" id="kestirmeAc" href="shortcuts://run-shortcut?name=Kargo%20Yaz%C4%B1">Kargo Yazı'yı çalıştır</a></div></li>
-                <li><div>Buraya dön, yapıştır.</div></li>
-            </ol>
-            <textarea id="metin" placeholder="Okunan yazı buraya gelir; elle de yapıştırabilirsin." aria-label="Etiket yazısı" style="min-height:96px"></textarea>
+            <h2>Sabah listesi</h2>
+            <p class="ipucu">Kurye uygulamasındaki listenin ekran görüntülerini ya da etiketlerin fotoğraflarını seç. Yazı telefonunun içinde okunur, görüntü bir yere gitmez.</p>
             <label class="anahtar" id="ekleKutu" hidden><span id="ekleYazi">Bugünkü listeye ekle</span><input type="checkbox" id="ekleSec"></label>
-            <button class="dugme ana genis buyuk" id="sirala">Yapıştır ve sırala</button>
+            <button class="dugme ana genis buyuk" id="gSec">Görüntüleri seç</button>
+            <input type="file" id="gDosya" accept="image/*" multiple hidden aria-label="Ekran görüntüsü ya da etiket fotoğrafı">
+            <div class="ayrac"><span>ya da yazıyı yapıştır</span></div>
+            <a class="dugme genis yalniz-ios" id="kestirmeAc" href="shortcuts://run-shortcut?name=Kargo%20Yaz%C4%B1">Kargo Yazı kestirmesini çalıştır</a>
+            <textarea id="metin" placeholder="Okunan yazı buraya gelir; elle de yapıştırabilirsin." aria-label="Etiket yazısı" style="min-height:96px"></textarea>
+            <button class="dugme genis buyuk" id="sirala">Yapıştır ve sırala</button>
         </div>
         <div id="isleniyor" class="kart yigin" hidden>
             <div class="ilerleme"><i id="ilerlemeCubuk"></i></div>
@@ -199,7 +202,8 @@ code { background: var(--cizgi); padding: 1px 5px; border-radius: 6px; font-size
         <div id="yukleUyari"></div>
         <div class="kart yigin">
             <h2>Tek tek ekle</h2>
-            <p class="ipucu">Kutuya dokun → <b>Metni Tara</b> → kamerayı etiketteki ADRESE tut → <b>Ekle</b>. Ya da adresi elle yaz. Paket numarasını etikete hemen yaz.</p>
+            <p class="ipucu yalniz-ios">Kutuya dokun → <b>Metni Tara</b> → kamerayı etiketteki ADRESE tut → <b>Ekle</b>. Ya da adresi elle yaz. Paket numarasını etikete hemen yaz.</p>
+            <p class="ipucu ios-disi">Adresi yaz → <b>Ekle</b>. Paket numarasını etikete hemen yaz.</p>
             <textarea id="tekAdres" rows="3" style="min-height:84px" placeholder="Ör. Kadınlar Denizi Mah. 509. Sk. No:12" aria-label="Tek paket adresi"></textarea>
             <div class="satir">
                 <button class="dugme" id="tekEkle" style="flex:1">Ekle</button>
@@ -207,7 +211,7 @@ code { background: var(--cizgi); padding: 1px 5px; border-radius: 6px; font-size
             </div>
             <p class="ipucu" id="tekSayac" role="status"></p>
         </div>
-        <details class="kart yardim yalniz-web">
+        <details class="kart yardim yalniz-web yalniz-ios">
             <summary>Kargo Yazı kestirmesi nasıl kurulur? (bir kez)</summary>
             <ol class="adim">
                 <li><b>Kestirmeler</b> uygulamasını aç → sağ üstte <b>+</b>.</li>
@@ -241,6 +245,7 @@ code { background: var(--cizgi); padding: 1px 5px; border-radius: 6px; font-size
                 <button class="dugme kucuk" id="buradan">Buradan sırala</button>
                 <button class="dugme kucuk" id="tumDuraklar">Sıradaki 4 durak (Google)</button>
             </div>
+            <button class="dugme kucuk" id="gonder" hidden>Listeyi arkadaşına gönder</button>
         </div>
         <div id="rotaListe" class="yigin"></div>
     </section>

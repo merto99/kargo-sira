@@ -62,8 +62,251 @@ function mesafe(a, b) { const [kx, ky] = metreXY((a.lat + b.lat) / 2); return Ma
 function tohumluRastgele(t) { return () => { t |= 0; t = (t + 0x6D2B79F5) | 0; let x = Math.imul(t ^ (t >>> 15), 1 | t); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; }; }
 
 /* ---------- etiket yazısını paketlere bölme ---------- */
+/* KURYE UYGULAMASININ LİSTESİ (12-27): etiket fotoğrafı yerine gün listesinin EKRAN GÖRÜNTÜLERİ okutulabilir. Bir görüntüde birkaç kart olur; her kart
+   "ad · «1. grup» rozeti · adres satırları" sırasıyla okunur, soldaki sıra numaraları kendi satırında durur. Ad yalnız bellekte, tekrarı tanımak için
+   kullanılır; dönen listede yoktur. Görüntüler birbirinin üstüne biner: aynı kart iki görüntüde de varsa bir kez alınır, iyi okunanı kalır; aynı
+   görüntüdeki iki kart ise iki pakettir. Dönen: null (liste değil) ya da [{ kim, listeNo, metin }]; altta yalnız adı görünen kart varsa dizinin
+   `yarim` özelliği o addır. */
+const GRUP_RE = /^\W{0,3}[\dil|]{1,2}\s*[.,:]?\s*grup\W*$/;
+const GRUP_SONDA = /^(.*\S)\s+([\dıiIl|]{1,2}\s*[.,:]?\s*grup\W*)$/i;   // ad ile rozet aynı satırda okunduysa
+const CERCEVE_RE = /^\W*(?:harita|liste|isim ?\/? ?barkod.*|.*bekleyenleri gizle|\d+ ?dk|dagitim|\d{1,2}:\d{2}.*)\W*$/;
+const YER_IPUCU = /\b(sitesi|site|residence|residance|rezidans|otel|oteli|hotel|konutlari|evleri|villalari|villa|plaza|avm|apartmani|apt|market|okulu|hastanesi|belediyesi|pansiyon|kume)\b/;
+const adresIzi = (s) => /\d/.test(s) || GUCLU_IPUCU.test(duz(s)) || YER_IPUCU.test(duz(s));
+const AD_GIBI = /^\p{L}{2,}(?:\s+\p{L}[\p{L}.]*){1,3}$/u;   // "Ad Soyad": rakamsız, noktalamasız iki–dört söz
+function listeKartlari(metin) {
+    const l = String(metin || '').split(/\n|\s{2,}/).map((s) => s.trim()).filter(Boolean)   // aynı satırdaki sütunlar iki boşlukla gelir ("24  Kat:2 Daire:5")
+        .flatMap((s) => { const m = /slot/i.test(s) ? null : GRUP_SONDA.exec(s); return m ? [m[1], m[2]] : [s]; });
+    const h = l.map(hafif), rozet = h.flatMap((s, i) => (GRUP_RE.test(s) ? [i] : []));
+    if (!rozet.length || !(rozet.length > 1 || (h.some((s) => /^\W*liste\W*$/.test(s)) && h.some((s) => /^\W*harita\W*$/.test(s))))) return null;
+    const sira = (s) => /^\d{1,3}$/.test(s), bas = l.slice(0, Math.max(0, rozet[0] - 1)).filter(sira).map(Number);
+    const kartlar = rozet.map((b, k) => {
+        const son = k + 1 < rozet.length ? rozet[k + 1] - 1 : l.length, adres = [], sonra = [];   // sonraki kartın adı, rozetinin bir üst satırında
+        for (let i = b + 1; i < son && !/\bslot\b/.test(h[i]); i++) if (!CERCEVE_RE.test(h[i])) adres.push(l[i]);
+        while (adres.length && sira(adres[adres.length - 1])) sonra.unshift(Number(adres.pop()));   // adresin ARDINDAKİ sayı sonraki kartın sırasıdır; içindeki ("438") sokaktır
+        /* Uzun ad alt satıra taşar ("… YILMAZ" + "KAYA"): adresin başındaki ipucusuz kısa satır addır; adrese karışırsa sokak adı sanılıp saklanırdı. */
+        while (adres.length > 1 && adres[0].split(/\s+/).length < 4 && !adresIzi(adres[0])) adres.shift();
+        /* Adres "… KUŞADASI Aydın" diye biter. Ardından gelen satır ya düğmenin altında kalan yarım yazıdır ya da rozeti ekrana sığmamış sonraki kartın ADI. */
+        const bit = adres.reduce((s, x, i) => (/\b(kusadasi|aydin)\b/.test(duz(x)) ? i : s), -1), artik = [];
+        if (bit >= 0) artik.push(...adres.splice(bit + 1)); else while (adres.length > 1 && !adresIzi(adres[adres.length - 1])) artik.unshift(adres.pop());
+        return { kim: duz(l[b - 1] || ''), listeNo: null, metin: adres.join(' '), adres, sonra, artik };
+    });
+    const yarim = kartlar[kartlar.length - 1].artik.filter((s) => AD_GIBI.test(s) && !adresIzi(s)).map(duz).pop() || '';
+    const artan = (d) => d.length === kartlar.length && d.every((n, i) => !i || n >= d[i - 1]);
+    const disi = [...bas, ...kartlar.flatMap((k) => k.sonra)];
+    if (artan(disi)) disi.forEach((n, i) => { kartlar[i].listeNo = n; });
+    else {   // yukarıdan aşağı okuma: numara kartın kendi satırları arasında, yanında sokak numarası ("438") da olabilir → listede geriye gitmeyen en küçüğü
+        let once = 0;
+        const sec = kartlar.map((k, i) => {
+            const aday = [...(i ? kartlar[i - 1].sonra : bas), ...k.adres.filter(sira).map(Number)].filter((n) => n >= once);
+            return aday.length ? (once = Math.min(...aday)) : null;
+        });
+        if (bas.length < 2 || sec.every((n) => n != null)) kartlar.forEach((k, i) => {   // numaralar kart kart araya yazılmışsa okunamayan yalnız kendi kartında eksik kalır
+            if (sec[i] == null) return;
+            const yer = k.adres.findIndex((s) => sira(s) && Number(s) === sec[i]);
+            k.listeNo = sec[i]; if (yer >= 0) k.adres.splice(yer, 1); k.metin = k.adres.join(' ');
+        });
+    }
+    return Object.assign(kartlar.filter((k) => k.metin).map(({ kim, listeNo, metin: m }) => ({ kim, listeNo, metin: m })), yarim ? { yarim } : {});
+}
+/* TARAYICIDA OKUNAN GÖRÜNTÜ (Android / bilgisayar): okuyucu renkli "1. grup" rozetini çoğu kartta göremiyor (ölçüm 12-27: 4 görüntüde 13 rozetten 3–5'i),
+   ama yerler çok düzenli: kart içinde satır aralığı yazı boyunun 1–1,8 katı, kartlar arasında 2,6–3 katı; numara solda, yazı ortada. Kartlar yerlerinden
+   ayrılır, sonuç listeKartlari'nın bildiği düzende yazılır (numara · ad · "1. grup" · adres). Liste değilse satırlar yukarıdan aşağı verilir.
+   @param {{t: string, x: number, x1: number, y: number, h: number}[]} sozcukler  yerler görüntünün eni / boyuna oranla (0–1) */
+function yerlerdenYazi(sozcukler) {
+    const orta = (s) => s.y + s.h / 2, satirlar = [];
+    for (const s of [...sozcukler].filter((x) => String(x.t || '').trim()).sort((a, b) => orta(a) - orta(b))) {
+        const o = satirlar[satirlar.length - 1];
+        if (o && Math.abs(orta(o[0]) - orta(s)) < Math.min(o[0].h, s.h) * 0.6) o.push(s); else satirlar.push([s]);
+    }
+    /* Aynı yükseklikte duran ama arası açık sözler ayrı sütundur: numara · yazı · rozet. */
+    const parca = [];
+    for (const st of satirlar) {
+        let p = null;
+        for (const s of st.sort((a, b) => a.x - b.x)) {
+            if (p && s.x - p.x1 < 0.045) { p.t += ` ${s.t}`; p.x1 = s.x1; p.y = Math.min(p.y, s.y); p.h = Math.max(p.h, s.h); } else { p = { t: s.t, x: s.x, x1: s.x1, y: s.y, h: s.h }; parca.push(p); }
+        }
+    }
+    const duzYazi = () => { let o = null, y = ''; for (const p of parca) { y += o == null ? p.t : Math.abs(orta(p) - orta(o)) < p.h * 0.6 ? `  ${p.t}` : `\n${p.t}`; o = p; } return y; };
+    const h = parca.map((p) => hafif(p.t)), bul = (re) => parca.filter((_, i) => re.test(h[i]));
+    const baslik = [...bul(/isim ?\/? ?barkod/), ...bul(/bekleyenleri gizle/)], altlik = bul(/^\W*dagitim\W*$|\bslot\b/);   // başlık mor zeminde beyaz yazı: okuyucu çoğu kez göremiyor, alttaki tarih satırı hep okunuyor
+    const ust = Math.max(0.035, ...baslik.map((p) => p.y + p.h)), alt = Math.min(1, ...altlik.map((p) => p.y));
+    const icerde = parca.filter((p) => p.y > ust && orta(p) < alt), numara = icerde.filter((p) => p.x < 0.2 && /^\d{1,3}$/.test(p.t.trim()));
+    const belli = baslik.length || bul(/\bslot\b/).length || (bul(/^\W*liste\W*$/).length && bul(/^\W*harita\W*$/).length);   // ekranın kendi yazıları: bu kesin kurye listesi
+    if (!belli && !(numara.length && altlik.length)) return duzYazi();
+    const ortadakiler = icerde.filter((p) => p.x >= 0.25 && p.x < 0.7 && !GRUP_RE.test(hafif(p.t))), boylar = ortadakiler.map((p) => p.h).sort((a, b) => a - b), boy = boylar[Math.floor(boylar.length / 2)] || 0;
+    const yazi = ortadakiler.filter((p) => p.h < boy * 2), satir = [];   // iki kat boylu "yazı", kartın üstüne binen düğmenin simgesidir
+    for (const p of yazi) { const o = satir[satir.length - 1]; if (o && Math.abs(orta(o) - orta(p)) < Math.min(o.h, p.h) * 0.6) o.t += ` ${p.t}`; else satir.push({ ...p }); }
+    if (satir.length < 2) return duzYazi();
+    /* Halkadaki sayı harf gibi okunmuş olabilir ("27" → "VA", "32" → "ÖZ"): numara yazılmaz ama orada bir kart olduğu bellidir. */
+    const bozuk = icerde.filter((p) => p.x > 0.03 && p.x1 < 0.22 && p.h < boy * 1.8 && !numara.includes(p) && /^.{1,3}$/u.test(p.t.replace(/[^\p{L}\d?]/gu, '')));
+    const kartlar = [];
+    for (const p of satir) { const k = kartlar[kartlar.length - 1]; if (k && p.y - k[k.length - 1].y < boy * 2.6) k.push(p); else kartlar.push([p]); }
+    /* Numara kartın ORTASINDA durur → üst kenar, alt kenarın numaraya göre yansımasıdır. Okunamayan bir satır kartı ikiye bölmüşse (tek kalan ad) ya da ad hiç
+       okunmamışsa buradan anlaşılır; yoksa adresin ilk satırı ad sanılıp atılırdı. */
+    const altKenar = (k) => k[k.length - 1].y + k[k.length - 1].h, noBul = (k) => { const icinde = (n) => orta(n) > k[0].y - boy && orta(n) < altKenar(k) + boy; return numara.find(icinde) || bozuk.find(icinde); };
+    const cikti = ['Harita', 'Liste'], artik = []; let sayi = 0;
+    kartlar.forEach((k, i) => {
+        const no = noBul(k), bas = no ? 2 * orta(no) - altKenar(k) : null, once = kartlar[i - 1];
+        const s = k.map((p) => p.t), sonda = i === kartlar.length - 1;
+        if (k.length < 2 && !(no && bas < k[0].y - boy)) { if (sonda) artik.push(s[0]); return; }   // tek satır: altta yarım kalan kartın adı ya da üstte kalanın son satırı
+        /* Halkası görünmeyen BAŞTAKİ kart üstten kesilmiştir, bütünü önceki görüntüdedir (hiç numara okunamadıysa: ad gibi başlayan ve altında adres olan alınır).
+           SONDAKİ kart, adının altında adres görünüyorsa alınır: bütünü sonraki görüntüdeyse listeleriAc birleştirir, değilse paket kaybolmaz. */
+        if (!no && (i === 0 || sonda) && (adresIzi(s[0]) || !s.slice(1).some(adresIzi) || (!sonda && (numara.length || bozuk.length)))) { if (sonda) artik.push(...s); return; }
+        if (once?.length === 1 && (no ? Math.abs(once[0].y - bas) < boy * 1.5 : i > 1)) s.unshift(once[0].t); else if (no && k[0].y - bas > boy * 1.5) s.unshift('?');
+        cikti.push(...(numara.includes(no) ? [no.t.trim()] : []), s[0], '1. grup', ...s.slice(1)); sayi++;
+    });
+    return sayi ? [...cikti, ...artik].join('\n') : duzYazi();
+}
+const kucukAra = (diziler) => { const l = diziler.flatMap((d) => d.slice(1).map((v, i) => v - d[i])).filter((v) => v > 0).sort((a, b) => a - b); return l[Math.floor(l.length / 4)] || 0; };   // en sık görülen küçük ara
+/* Kartın kaç satırı ad, kaçı adres (12-27, dört gerçek görüntünün taban çizgileri; adım = adres satırlarının arası): alt satıra taşan ad 1,14 · addan adrese
+   1,30 · kutunun tepesinden ilk ada 1,39 · son satırdan kutunun altına 0,66. Kutunun boyu kesin bilindiğinden adres satırları ALTTAN sayılır: tabanı alttan tam
+   adıma oturan satır adrestir; ad hep 0,30 · 0,44 · 0,58 kaçık durur. Altı ekranla kesik kartta aynı hesap tepeden yapılır.
+   Dönen: kart başına { n: ad satırı sayısı, eksik: okunamayan ara adres satırı } — taban çizgisi yoksa null. */
+function adSayisi(bolum, kutular) {
+    const dolu = bolum.flat(); if (!dolu.length || dolu.some((s) => !s.b)) return null;
+    const q = kucukAra(bolum.map((l) => l.map((s) => s.b))), yakin = bolum.flatMap((l) => l.slice(1).map((s, i) => s.b - l[i].b)).filter((a) => a > q * 0.93 && a < q * 1.07), adim = yakin.reduce((a, b) => a + b, 0) / (yakin.length || 1);
+    if (!adim) return null;
+    const dipler = kutular.map((k, i) => (!k.alt && bolum[i].length ? (k.y1 - bolum[i].at(-1).b) / adim : 0)).filter((d) => d > 0.5 && d < 0.82).sort((a, b) => a - b), dip = dipler[Math.floor(dipler.length / 2)] ?? 0.66;
+    return kutular.map((k, i) => {
+        const l = bolum[i].map((s) => s.b); let n = l.length, sira = [];                                     // sira: adres satırının alttan (ya da tepeden) kaçıncı olduğu
+        if (!k.alt) {
+            const u = l.map((b) => (k.y1 - b) / adim - dip), tam = u.map((v) => Math.abs(v - Math.round(v)) < 0.14);
+            if (tam.includes(true)) n = tam.indexOf(true); else if (k.ust) n = 0;
+            sira = u.slice(n).map(Math.round);
+        } else if (k.ust) n = 0;
+        else if (l.length) {
+            const t = l.map((b) => (b - l[0]) / adim), ilk = (l[0] - k.y0) / adim, uzak = (v, l) => Math.min(...l.map((x) => Math.abs(v - x)));
+            if (ilk > 1.9) n = 0;                                                                            // ad hiç okunamamış
+            else { let enAz = Infinity; for (let a = 1; a < 5; a++) { const adlar = Array.from({ length: a }, (_, j) => j * 1.14), bas = (a - 1) * 1.14 + 1.3, kayma = t.reduce((s, v) => s + Math.min(uzak(v, adlar), v > bas - 0.3 ? Math.abs(v - bas - Math.round(v - bas)) : 1), 0); if (kayma < enAz - 0.03) { enAz = kayma; n = t.filter((v) => v < bas - 0.08).length; } } }
+        }
+        return { n, eksik: sira.slice(1).reduce((s, v, j) => s + Math.max(0, sira[j] - v - 1), 0) };
+    });
+}
+/* KARTLARIN KUTUSU BİLİNİYORSA (12-27; sayfa, görüntünün renginden ölçer): kurye uygulamasında her kart renkli bir kutudur, solunda numaralı çubuk, kutular
+   arasında beyaz boşluk var. Hangi satır hangi kartın, kaç kart var, hangisi ekranın kenarında kesilmiş — tahmin değil ölçüm: okunamayan kart da listeye girer.
+   Ad ile adresin ayrımı (`adSayisi`) satırların taban çizgisinden: alt satıra taşan ad da adrese karışmaz, okunamayan ara satır da bilinir.
+   @param {{t: string, x: number, x1: number, y: number, h: number, b?: number}[]} sozcukler  b: satırın taban çizgisi (okuyucu veriyorsa)
+   @param {{y0: number, y1: number, ust: boolean, alt: boolean, no: number|null}[]} kutular  ust / alt: kart ekranın üstünde / altında kesilmiş
+   @param {number} xt  yazı sütununun başı
+   @param {boolean} [bitti]  listenin sonu görünüyor mu (son kartın altında boşluk var); bilinmiyorsa verilmez
+   Dönen: [{ kim, listeNo, metin, yarim }] + `bitti`; en alttaki kesik kartın adresi görünmüyorsa o kart dizide yoktur, `yarim` özelliği görünen adıdır. */
+function kutudanKartlar(sozcukler, kutular, xt, bitti) {
+    const orta = (s) => s.y + s.h / 2, medyan = (l) => l.slice().sort((a, b) => a - b)[Math.floor(l.length / 2)] || 0;
+    const yazi = sozcukler.filter((w) => w.x > xt - 0.02 && /[\p{L}\d]/u.test(w.t)), boy = medyan(yazi.map((w) => w.h));
+    const bolum = kutular.map((k) => {
+        const l = [];
+        for (const w of yazi.filter((q) => q.h < boy * 2 && orta(q) > k.y0 && orta(q) < k.y1).sort((a, b) => orta(a) - orta(b))) { const o = l[l.length - 1]; if (o && Math.abs(orta(o[0]) - orta(w)) < boy * 0.7) o.push(w); else l.push([w]); }
+        return l.map((s) => ({ y: medyan(s.map(orta)), b: medyan(s.map((w) => w.b || 0)), s: s.sort((a, b) => a.x - b.x) }));
+    });
+    const adim = kucukAra(bolum.map((l) => l.map((s) => s.y))) || boy * 1.75, tabanli = adSayisi(bolum, kutular);
+    const kartlar = []; let yarim = null;
+    kutular.forEach((k, i) => {
+        const l = bolum[i], olcu = tabanli?.[i];
+        let n = olcu ? olcu.n : l.findIndex((s, j) => j > 0 && s.y - l[j - 1].y > adim * 1.22);              // ad bloğunun bittiği yer
+        if (!olcu) {                                                                                         // taban çizgisi yok: satır ortalarının arasından
+            if (!k.ust && l.length && l[0].y - k.y0 > adim * 1.6) n = 0;                                     // ad satırı hiç okunamamış
+            else if (n < 0) n = k.ust ? 0 : l.length; else if (k.ust && n > 2) n = 0;
+            if (!k.ust && !k.alt && n === l.length && l.length > 1) n = 1;                                   // boşluk ölçülemedi: ilk satır addır
+        }
+        const birlesik = (ls) => ls.map((s) => s.s.map((w) => w.t).join(' ')).join(' ').trim();
+        const ad = l.slice(0, n).map((s) => ({ s: s.s.filter((w) => w.x < 0.72) })), metin = birlesik(l.slice(n)), kim = duz(birlesik(ad));
+        if (k.alt && !adresIzi(metin)) { if (k.y1 - k.y0 > adim * 0.9) yarim = kim; return; }                // altta yalnız adı görünen kart (ince kenarında ad yok)
+        if (k.ust && k.no == null && !adresIzi(metin.replace(/ku[sş]adas[ıi]|ayd[ıi]n/giu, ''))) return;     // üstte yalnız "KUŞADASI Aydın" kalmış: bütünü önceki görüntüde
+        kartlar.push({ kim, listeNo: k.no ?? null, metin, yarim: k.ust || Boolean(olcu?.eksik) || (k.alt && !/\b(kusadasi|aydin)\b/.test(duz(metin).split(' ').slice(-2).join(' '))) });
+    });
+    /* Numaralar listede geriye gitmez: sırayı bozan (yanlış okunan) numara silinir, kart kalır. Hangisinin yanlış olduğu belli değilse ikisi de silinir. */
+    const dolu = kartlar.filter((k) => k.listeNo != null), no = dolu.map((k) => k.listeNo), bas = [], son = [];   // bas / son: o numarada biten / başlayan en uzun geriye gitmeyen dizi
+    no.forEach((n, i) => { bas[i] = 1 + Math.max(0, ...bas.filter((_, j) => j < i && no[j] <= n)); });
+    for (let i = no.length - 1; i >= 0; i--) son[i] = 1 + Math.max(0, ...no.flatMap((n, j) => (j > i && n >= no[i] ? [son[j]] : [])));
+    const enUzun = Math.max(0, ...bas), dizide = no.map((_, i) => bas[i] + son[i] - 1 === enUzun);
+    dolu.forEach((k, i) => { if (!dizide[i] || bas.some((b, j) => j !== i && dizide[j] && b === bas[i])) k.listeNo = null; });
+    return Object.assign(kartlar, yarim != null ? { yarim } : {}, bitti == null ? {} : { bitti });
+}
+const okumaPuani = (m) => {
+    const e = etiketCoz(m);
+    return 2 * (e.kapi != null) + 2 * (e.sokaklar.length > 0) + 2 * Boolean(e.site || e.apt) + (e.blok != null) + (e.kat != null) + (e.daire != null) + /\bkusadasi\b/.test(duz(m)) + m.length / 1000;
+};
+const yarimAd = (a, b) => { const [az, cok] = [a.split(' '), b.split(' ')].sort((x, y) => x.length - y.length); return az.length < cok.length && az.some((s) => s.length > 2) && az.every((s) => cok.some((q) => benzerlik(s, q) >= 0.75)); };   // "deneme" ⊂ "deneme yılmaz"
+/** İki görüntüdeki iki kart ne kadar aynı (0 = değil). Aday birden çoksa en yüksek puanlısı seçilir: "… Yılmaz" ile "… Yıldız" karışmasın.
+    · Numaralar ikisinde de okunduysa aynı olmalı. · Ad ikisinde de varsa benzemeli; numara tutmuyorsa (biri okunamamış) adresin sözleri de örtüşmeli ve kapı
+    çelişmemeli. · Adı ekranın üstünde kalmış kart: sözleri neredeyse bütün geçmeli, kapı / daire / blok / kat çelişmemeli. · Yalnız adı görünen (bos) kart: ad
+    neredeyse aynı olmalı. Komşular (aynı apartman, başka ad) ayrı kalır. */
+function kartPuani(x, k) {
+    const ikisi = x.listeNo != null && k.listeNo != null, s = x.kim && k.kim ? benzerlik(x.kim, k.kim) : null;
+    if (ikisi && x.listeNo !== k.listeNo) return 0;
+    if (x.bos || k.bos) return s >= 0.85 ? s + (x.bos ? 9 : 0) : 0;   // yer tutan önce: aynı kişinin ikinci kolisi birincisinin yerine geçmesin
+    const soz = (m) => new Set(duz(m).split(' ').filter((w) => w.length > 1 || /\d/.test(w))), [az, cok] = [soz(x.metin), soz(k.metin)].sort((a, b) => a.size - b.size);
+    const ortak = az.size ? [...az].filter((w) => cok.has(w)).length / az.size : 0, a = etiketCoz(x.metin), b = etiketCoz(k.metin), celisir = (l) => l.some((n) => a[n] != null && b[n] != null && a[n] !== b[n]);
+    if (s === null) return (ikisi || (!x.kim && x.yarim) || (!k.kim && k.yarim)) && ortak >= 0.8 && !celisir(['kapi', 'daire', 'blok', 'kat']) ? ortak : 0;
+    if (s < 0.75) return ortak >= 0.5 && yarimAd(x.kim, k.kim) && !celisir(['kapi', 'daire', 'blok', 'kat']) ? 0.5 + ortak / 4 + ikisi : 0;   // adın bir parçası okunmuş: adres tutmalı
+    if (ikisi) return 1 + s + ortak;   // numara + ad tuttu: düğmenin altında kalıp bozuk okunan yazı da aynı karttır
+    return ortak >= 0.4 && (s >= 0.95 || !celisir(['kapi'])) ? s : 0;
+}
+/* Aynı kartın ardından gelen iki kart: listenin sırası sabit olduğundan yerleri aynıdır; numara ve kapı çelişmiyor, sözlerin yarısı tutuyorsa aynı karttır. */
+function siradakiMi(x, k) {
+    if (x.listeNo != null && k.listeNo != null && x.listeNo !== k.listeNo) return false;
+    const soz = (m) => new Set(duz(m).split(' ').filter((w) => w.length > 1 || /\d/.test(w))), [az, cok] = [soz(x.metin), soz(k.metin)].sort((a, b) => a.size - b.size), a = etiketCoz(x.metin), b = etiketCoz(k.metin);
+    return az.size > 1 && [...az].filter((w) => cok.has(w)).length / az.size >= 0.5 && !['kapi', 'daire', 'blok', 'kat'].some((n) => a[n] != null && b[n] != null && a[n] !== b[n]) && (!x.kim || !k.kim || benzerlik(x.kim, k.kim) >= 0.5 || yarimAd(x.kim, k.kim));
+}
+/** Görüntülerin kartlarını tek listede toplar. @param {{metin: string, kartlar?: object[]}[]} parcalar  fotoğraf başına bir yazı (ya da ayrılmış kartlar);
+    liste görüntüsü olmayanlar olduğu gibi kalır.
+    @param {ReturnType<typeof kartBellegi>} [bellek]  bugün daha önce yüklenen görüntülerin kartları (çağıranın BELLEĞİNDE; adlar telefona yazılmaz): sonradan eklenen
+    görüntü onlarla da karşılaştırılır. Kartın `paket` alanını çağıran doldurur.
+    Dönen: YENİ kartlar; her birinin gizli `kart` özelliği bellekteki karttır. Dizinin özellikleri: `guncel` (önceki kartlardan daha dolu okunanlar), `tekrar`
+    (zaten listede olan kart sayısı), `devam` (devamı hiçbir görüntüde bulunmayan görüntü sayısı → listenin bir görüntüsü eksik: altta yarım kalan kart hiçbir
+    yerde yok ya da listenin sonu hiçbir görüntüde görünmüyor). */
+const kartBellegi = () => ({ cikti: [], uclar: [], g: 0 });
+function listeleriAc(parcalar, bellek = kartBellegi()) {
+    const { cikti, uclar } = bellek, bas = bellek.g; let acildi = false, tekrar = 0;
+    for (const p of parcalar) {
+        const g = bellek.g++, kartlar = p.kartlar || listeKartlari(p.metin); let son = null;
+        if (!kartlar) { cikti.push({ ...p, g }); continue; }
+        acildi = true;
+        /* Altta yalnız adı görünen kart, bütünü gelene kadar yer tutar (bos): aynı kişiye iki koli varsa ikincisi birincisiyle karışmaz. */
+        for (const k of [...kartlar, ...(kartlar.yarim != null ? [{ kim: kartlar.yarim, listeNo: null, metin: '', yarim: true, bos: true, kesin: kartlar.bitti === false }] : [])]) {
+            const bosta = (x) => x.g !== g && x.sonG !== g && x.kim != null, sira = son?.sonraki && bosta(son.sonraki) && cikti.includes(son.sonraki) ? son.sonraki : null;   // sira: bu karttan sonra gelen, başka görüntüde görülmüş
+            let ayni = k.bos ? sira : null, enIyi = 0;                          // yalnız adı görünen kart: ad düğmenin altında bozuk okunur, listedeki YERİ kesindir
+            if (!ayni) for (const x of cikti) { const n = bosta(x) ? kartPuani(x, k) : 0; if (n > enIyi) { enIyi = n; ayni = x; } }
+            if (!ayni && sira && (sira.bos || siradakiMi(sira, k))) ayni = sira;
+            if (!ayni) cikti.push(ayni = { ...k, g });
+            else if (!k.bos) {
+                if (ayni.bos) Object.assign(ayni, k, { bos: false });
+                else {
+                    const k1 = etiketCoz(ayni.metin).kapi, k2 = etiketCoz(k.metin).kapi, once = `${ayni.metin}|${ayni.listeNo ?? ''}`;
+                    if (k1 != null && k2 != null && k1 !== k2) ayni.kontrol = true;   // iki okuma iki ayrı kapı diyor: kurye baksın
+                    if ((k.kim || '').split(' ').length > (ayni.kim || '').split(' ').length || !ayni.kim) ayni.kim = k.kim;
+                    if (ayni.yarim !== k.yarim ? ayni.yarim : okumaPuani(k.metin) > okumaPuani(ayni.metin)) ayni.metin = k.metin;
+                    ayni.yarim = Boolean(ayni.yarim && k.yarim); ayni.listeNo ??= k.listeNo;
+                    if (ayni.verildi) { tekrar++; if (`${ayni.metin}|${ayni.listeNo ?? ''}` !== once) ayni.guncel = bas; }
+                }
+            }
+            ayni.sonG = g; if (son && son !== ayni) son.sonraki ??= ayni;
+            son = ayni;
+        }
+        if (kartlar.bitti && son) son.sonda = true;                            // altında boşluk var: listenin sonu
+        if (kartlar.bitti === false && son && !son.bos) uclar.push(son);       // kart alttaki çubuğa kadar iniyor: listenin sonu bu görüntüde değil
+    }
+    const paketler = cikti.filter((x) => !x.bos), yeni = paketler.filter((x) => !x.verildi);
+    for (const x of yeni) x.verildi = true;
+    if (!acildi) return parcalar.map((p, i) => ({ no: i + 1, ...p }));
+    const benzer = (x) => paketler.some((q) => q.g !== x.g && q.kim && (benzerlik(q.kim, x.kim) >= 0.7 || q.kim.startsWith(x.kim)));
+    const devam = cikti.filter((x) => x.bos && (x.kesin || !benzer(x))).length
+        + uclar.filter((u) => !u.sonraki && !u.sonda && !paketler.some((q) => q !== u && q.kim != null && u.listeNo != null && q.listeNo > u.listeNo)).length;
+    return Object.assign(yeni.map((x, i) => Object.defineProperty({ no: i + 1, metin: x.metin, ...(x.kim != null ? { liste: true } : {}), ...(x.listeNo != null ? { listeNo: x.listeNo } : {}), ...(x.barkodlar ? { barkodlar: x.barkodlar } : {}), ...(x.kontrol || x.yarim ? { kontrol: true } : {}) }, 'kart', { value: x })),
+        { guncel: paketler.filter((x) => x.guncel === bas), tekrar }, devam ? { devam } : {});
+}
 // Kestirme her fotoğrafın yazısının önüne "### PAKET n ###" koyar. Yoksa "-----" / boş satır öbekleri denenir.
-function paketlereBol(metin) {
+function paketlereBol(metin, bellek) {
+    const t = String(metin || '');
+    /* Google Lens'ten kopyalanıp art arda yapıştırılan görüntülerde "### PAKET" yoktur: her görüntü alttaki "27.12. Pazar / 1. slot" satırında biter. */
+    if (!/^[ \t]*#{2,}[ \t]*PAKET/mi.test(t) && listeKartlari(t)) {
+        const goruntuler = ['']; for (const s of t.split('\n')) { goruntuler[goruntuler.length - 1] += `${s}\n`; if (/\bslot\b/i.test(s)) goruntuler.push(''); }
+        const dolu = goruntuler.filter((m) => listeKartlari(m));
+        return listeleriAc((dolu.length ? dolu : [t]).map((m, i) => ({ no: i + 1, metin: m })), bellek);
+    }
+    return listeleriAc(yaziyiBol(metin), bellek);
+}
+function yaziyiBol(metin) {
     const t = String(metin || '').replace(/\r/g, '');
     const kalip = /^[ \t]*#{2,}[ \t]*PAKET[ \t]*(\d+)[ \t]*#{2,}[ \t]*$/gmi;
     const bas = [...t.matchAll(kalip)];
@@ -127,7 +370,7 @@ function satirlariSec(metin) {
 
 // Düzlenmiş bir parçanın asıl (Türkçe harfli) karşılığı: sözcük sözcük hizalama.
 function asilParca(asil, parcaDuz) {
-    const kel = asil.split(/\s+/).filter(Boolean);
+    const kel = asil.replace(/([a-zçğıöşü])([.:])(?=[A-ZÇĞİÖŞÜ])/g, '$1$2 ').split(/\s+/).filter(Boolean);   // "Mah.Özkomşular" bitişik yazılmış: iki sözcük
     const hedef = parcaDuz.split(' ');
     const norm = kel.map(k => duz(k));
     for (let i = 0; i < kel.length; i++) {
@@ -744,7 +987,49 @@ function kesinCoz(C, N, { donus = false } = {}) {
     return sira.reverse();
 }
 
-kok.KargoCekirdek = { kapiAnlatir, ayniYol, ayniYerAdi, googleKalitesi, yerAdiTutar, yerSec, sokaktanSec, adresAnahtari, ogrenilenBul, konumOku, karma, duz, hafif, ayir, lev, benzerlik, mesafe, paketlereBol, etiketCoz, satirlariSec, asilParca, sozlukKur, mahalleEsle, kanon, acikKapi, osmKonumu, komsuSokak,
+/* ---------- listeyi gönderme (12-27): sıra, adres ve konum, bağlantının "#" parçasında gider; o parça hiçbir sunucuya ulaşmaz. Ad ve telefon zaten
+   saklanmıyor. Baştaki rakam biçimi söyler: 1 sıkıştırılmış, 0 düz (sıkıştırma bilmeyen eski tarayıcı). ---------- */
+const LISTE_ALAN = ['no', 'sira', 'listeNo', 'mahalle', 'sokakAd', 'kapi', 'kapiHarf', 'daire', 'kat', 'blok', 'site', 'apt', 'takipSon'];
+const LISTE_SAYI = new Set(['no', 'sira', 'listeNo', 'kapi', 'daire', 'kat']);
+const LISTE_KAYNAK = ['ogrenildi', 'elle', 'kapi', 'ad', 'komsu', 'sokakno', 'sokak', 'yaklasik', 'mahalle'];
+const akit = async (u8, A) => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new A('deflate-raw'))).arrayBuffer());
+const yuvarla = (x) => Math.round(x * 1e5);
+async function listeKodla({ tarih, cikis, donus, paketler }) {
+    const govde = JSON.stringify([tarih, cikis ? [yuvarla(cikis.lat), yuvarla(cikis.lng), cikis.ad || '', cikis.g ? 1 : 0] : 0, donus ? 1 : 0, paketler.map((p) => {
+        const s = LISTE_ALAN.map((a) => p[a] ?? 0);   // 0: boş (kapı 0 olmaz; kat 0 "zemin" ayrı yazılır)
+        if (p.kat === 0) s[LISTE_ALAN.indexOf('kat')] = 'z';
+        return p.konum ? [...s, yuvarla(p.konum.lat), yuvarla(p.konum.lng), LISTE_KAYNAK.indexOf(p.konum.kaynak), p.konum.g ? 1 : 0] : s;
+    })]);
+    let u8 = new TextEncoder().encode(govde), bicim = '0';
+    try { u8 = await akit(u8, CompressionStream); bicim = '1'; } catch { /* sıkıştırma yok: düz gider */ }
+    let y = ''; for (let i = 0; i < u8.length; i += 4096) y += String.fromCharCode(...u8.subarray(i, i + 4096));
+    return bicim + btoa(y).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+/** Dönen: null (eksik ya da bozuk bağlantı) ya da { tarih, cikis, donus, paketler }. Gelen her alanın türü ve boyu denetlenir. */
+async function listeCoz(kod) {
+    try {
+        const ham = atob(String(kod).slice(1).replace(/-/g, '+').replace(/_/g, '/'));
+        let u8 = Uint8Array.from(ham, (x) => x.charCodeAt(0));
+        if (kod[0] === '1') u8 = await akit(u8, DecompressionStream); else if (kod[0] !== '0') return null;
+        if (u8.length > 400000) return null;
+        const [tarih, c, donus, l] = JSON.parse(new TextDecoder().decode(u8));
+        const nokta = (a, b) => (Number.isFinite(a) && Number.isFinite(b) && Math.abs(a) < 9e6 && Math.abs(b) < 18e6 ? { lat: a / 1e5, lng: b / 1e5 } : null), yazi = (x) => (typeof x === 'string' && x ? x.slice(0, 80) : null);
+        if (!/^\d{4}-\d\d-\d\d$/.test(tarih) || !Array.isArray(l) || !l.length || l.length > 400) return null;
+        const paketler = l.map((s) => {
+            const p = { barkodlar: [], durum: 'bekliyor', konum: null, sokakId: null, tur: '' };
+            LISTE_ALAN.forEach((a, i) => { const v = s[i]; p[a] = a === 'kat' && v === 'z' ? 0 : LISTE_SAYI.has(a) ? (Number.isInteger(v) && v !== 0 && Math.abs(v) < 1e6 ? v : null) : yazi(v); });
+            p.kapiHarf ??= '';
+            const n = nokta(s[LISTE_ALAN.length], s[LISTE_ALAN.length + 1]), k = LISTE_KAYNAK[s[LISTE_ALAN.length + 2]];
+            if (n && k) p.konum = { ...n, kaynak: k, ...(s[LISTE_ALAN.length + 3] ? { g: 1 } : { acik: 1 }) };
+            return p;
+        });
+        if (paketler.some((p) => !(p.no > 0)) || new Set(paketler.map((p) => p.no)).size !== paketler.length) return null;
+        const cn = Array.isArray(c) ? nokta(c[0], c[1]) : null;
+        return { tarih, donus: !!donus, cikis: cn ? { ...cn, ad: yazi(c[2]) || 'gelen listenin çıkışı', ...(c[3] ? { g: 1 } : {}) } : null, paketler };
+    } catch { return null; }
+}
+
+kok.KargoCekirdek = { yerlerdenYazi, kutudanKartlar, kartBellegi, listeKodla, listeCoz, listeKartlari, listeleriAc, kapiAnlatir, ayniYol, ayniYerAdi, googleKalitesi, yerAdiTutar, yerSec, sokaktanSec, adresAnahtari, ogrenilenBul, konumOku, karma, duz, hafif, ayir, lev, benzerlik, mesafe, paketlereBol, etiketCoz, satirlariSec, asilParca, sozlukKur, mahalleEsle, kanon, acikKapi, osmKonumu, komsuSokak,
     sokakEsle, etiketiSozlukle, sokakKonumu, agKur, yaslan, matrisKur, rotaCoz, rotaMaliyeti, kesinCoz, tohumluRastgele };
 if (typeof module !== 'undefined' && module.exports) module.exports = kok.KargoCekirdek;
 })(typeof window !== 'undefined' ? window : globalThis);

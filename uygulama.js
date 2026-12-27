@@ -28,6 +28,8 @@ const bugun = () => new Date().toLocaleDateString('sv-SE');
 
 let ag = null, soz = null;
 const ham = new Map();   // paket no → ham etiket yazısı (YALNIZ bellek)
+let kartBellek = K.kartBellegi();   // bugün yüklenen liste görüntülerinin kartları, alıcı adıyla (YALNIZ bellek): sonradan eklenen görüntü bunlarla karşılaştırılır
+const hamSil = () => { ham.clear(); kartBellek = K.kartBellegi(); };
 const ayar = Object.assign({ cikis: null, donus: false, haritaUyg: 'google', googleAnahtar: '', bolge: '' }, oku('ks-ayar', {}));
 let gun = oku('ks-gun', null);           // { tarih, ornek, paketler: [...], rota }
 let ogrenilen = oku('ks-ogrenilen', {}); // adres anahtarı → { lat, lng, t }
@@ -50,7 +52,7 @@ function satir1(p) {
 }
 function satir2(p) {
     return [p.sokakAd && p.site ? p.site : '', p.blok ? `${p.blok} Blok` : '', p.sokakAd || p.site ? p.apt : '', p.daire != null ? `D:${p.daire}` : '',
-        p.kat != null ? `Kat ${p.kat}` : '', p.mahalle ? `${p.mahalle} Mah.` : ''].filter(Boolean).join(' · ');
+        p.kat != null ? `Kat ${p.kat}` : '', p.mahalle ? `${p.mahalle} Mah.` : '', p.listeNo != null ? `listede ${p.listeNo}` : ''].filter(Boolean).join(' · ');
 }
 const hedefYazisi = (p) => [p.sokakAd ? `${p.sokakAd}${p.kapi != null ? ` No:${p.kapi}${p.kapiHarf || ''}` : ''}` : '', p.sokakAd && p.kapi != null ? '' : p.site || p.apt || '',   // sokak + kapı belliyken site adı Google'ı başka kapıya çekiyor (12-27: No:14A → No:22)
     p.mahalle ? `${p.mahalle} Mahallesi` : '', 'Kuşadası', 'Aydın'].filter(Boolean).join(', ');
@@ -182,7 +184,7 @@ async function hepsiniKonumla(liste, ilerle) {
    GİDİŞ sırası yine en kısa yoldur. İlk teslimle birlikte kendiliğinden kilitlenir. */
 const kilitli = () => !!gun?.kilit || !!gun?.paketler.some((p) => p.durum !== 'bekliyor');
 const durakAnahtari = (p) => K.kapiAnlatir(p) || p.sokakAd ? anahtar(p) : `?${p.no}`;   // yalnız mahallesi okunan iki paket "aynı adres" DEĞİL
-function rotaKur({ baslangic = null, etiketKoru = false } = {}) {
+function rotaKur({ baslangic = null, etiketKoru = false, sabit = false } = {}) {   // sabit: numara sırası GİDİŞ sırasıdır (gönderilen liste), yeniden çözülmez
     const cikis = baslangic || ayar.cikis;
     if (!cikis) return false;
     if (!etiketKoru) for (const p of gun.paketler) p.sira = null;
@@ -203,9 +205,9 @@ function rotaKur({ baslangic = null, etiketKoru = false } = {}) {
     const ys = gruplar.map((g) => K.yaslan(ag, g.konum.lat, g.konum.lng, izinli(g)));
     const N = gruplar.length + 1;
     const M = K.matrisKur(ag, [yC, ...ys]);
-    const sira = K.rotaCoz(M.S, N, { donus: ayar.donus, sureMs: 900 });
+    const sira = sabit ? gruplar.map((_, i) => i + 1).sort((a, b) => (gruplar[a - 1].etiket ?? 1e9) - (gruplar[b - 1].etiket ?? 1e9)) : K.rotaCoz(M.S, N, { donus: ayar.donus, sureMs: 900 });
     // aynı noktaya düşen ardışık duraklar (kapı yeri bilinmeyen aynı sokak): kapı numarasına göre sıralanır
-    for (let i = 0; i < sira.length;) {
+    for (let i = sabit ? sira.length : 0; i < sira.length;) {
         let j = i + 1;
         while (j < sira.length && M.S[sira[j - 1] * N + sira[j]] < 1 && M.S[sira[j] * N + sira[j - 1]] < 1) j++;
         if (j - i > 1) {
@@ -234,15 +236,53 @@ function rotaKur({ baslangic = null, etiketKoru = false } = {}) {
 /* ---------- işleme (Sırala) ---------- */
 const listeVar = () => !!(gun && gun.tarih === bugun() && !gun.ornek && gun.paketler.length);
 async function isle(metin, { ekle = false } = {}) {
-    const parcalar = K.paketlereBol(metin);
-    if (!parcalar.length) { tost('Yazı bulunamadı'); return; }
-    if (!ekle || !gun || gun.tarih !== bugun()) { gun = { tarih: bugun(), ornek: false, paketler: [], rota: null }; ham.clear(); }
+    if (!ekle || !gun || gun.tarih !== bugun()) kartBellek = K.kartBellegi(); else kartUnut();
+    const parcalar = Array.isArray(metin) ? K.listeleriAc(metin, kartBellek) : K.paketlereBol(metin, kartBellek), bellek = kartBellek;
+    if (!parcalar.length && !parcalar.tekrar) { tost('Yazı bulunamadı'); return; }
+    if (!ekle || !gun || gun.tarih !== bugun()) { gun = { tarih: bugun(), ornek: false, paketler: [], rota: null }; hamSil(); kartBellek = bellek; }
+    if (parcalar.tekrar != null) gun.eksik = parcalar.devam || 0;   // liste görüntüsü geldi: önceki uyarının yerine bunun sonucu geçer
     let enBuyuk = Math.max(0, ...gun.paketler.map((p) => p.no));
-    const yeni = parcalar.map((x) => paketOlustur(ekle ? ++enBuyuk : x.no, x.metin));
+    const varOlan = kartSayaci(), yeni = [], tamam = kartlariTamamla(parcalar.guncel); let tekrar = (parcalar.tekrar || 0) - tamam.length;
+    for (const x of parcalar) {
+        const p = paketOlustur(ekle ? enBuyuk + 1 : x.no, x.metin);
+        if (x.kontrol) p.kontrol = true;
+        if (x.listeNo != null) p.listeNo = x.listeNo;
+        const q = x.liste ? varOlan.al(p) : null; if (x.kart) x.kart.paket = q || p;
+        if (q) { tekrar++; ham.delete(p.no); continue; }
+        enBuyuk++; yeni.push(p);
+    }
+    if (!yeni.length && !tamam.length) { $('#metin').value = ''; siralaDugmesi(); gunKaydet(); ciz(); tost('Bu görüntülerdeki paketlerin hepsi zaten listede'); return; }
     // aynı numara iki kez geldiyse (elle bölünmüş metin) sırayla yeniden numarala
     if (!ekle && new Set(yeni.map((p) => p.no)).size !== yeni.length) yeni.forEach((p, i) => { p.no = i + 1; });
     gun.paketler.push(...yeni);
-    await sirala(yeni);
+    await sirala([...yeni, ...tamam]);
+    if (tekrar > 0 || tamam.length) tost(eklemeOzeti(yeni.length, tamam.length, tekrar));
+}
+/* LİSTE GÖRÜNTÜSÜ İKİNCİ KEZ yüklenirse (ya da yenisi eskisinin üstüne binerse, ya da paketin etiketi zaten çekilmişse) kart bir daha eklenmez.
+   Aynı kart: adres + blok + daire aynı, listedeki numara çelişmiyor (okunamamış numara çelişmez). Aynı adrese iki koli olabilir → her paket bir kartı
+   karşılar, fazlası eklenir. */
+const kartIzi = (p) => `${durakAnahtari(p)}|${p.daire ?? ''}|${p.blok || ''}`;
+const eklemeOzeti = (yeni, tamam, zaten) => [`${yeni} paket eklendi`, tamam && `${tamam} paketin adresi tamamlandı`, zaten > 0 && `${zaten} tanesi zaten listedeydi`].filter(Boolean).join(', ');
+const kartUnut = () => { kartBellek.cikti = kartBellek.cikti.filter((x) => !x.paket || gun?.paketler.includes(x.paket)); };   // silinen paketin kartı da unutulur
+/* Sonradan gelen görüntüde aynı kart daha dolu okunmuş (düğme kapı numarasını örtüyordu): yalnız BOŞ alanlar dolar; okunan ve elle düzeltilen değişmez. */
+function kartlariTamamla(kartlar) {
+    return (kartlar || []).filter(({ paket: q, metin, listeNo, kontrol, yarim }) => {
+        if (!q || !gun?.paketler.includes(q)) return false;
+        q.listeNo ??= listeNo;
+        const y = paketOlustur(-1, metin), bos = (v) => v == null || v === ''; ham.delete(-1); let oldu = false;
+        for (const l of [['mahalle'], ['sokakAd', 'sokakId', 'tur'], ['kapi', 'kapiHarf'], ['daire'], ['kat'], ['blok'], ['site'], ['apt']]) if (bos(q[l[0]]) && !bos(y[l[0]])) { for (const a of l) q[a] = y[a]; oldu = true; }
+        if (!oldu) return false;
+        ham.set(q.no, metin); q.kontrol = Boolean(kontrol || yarim); if (q.konum?.kaynak !== 'elle') q.konum = null;
+        return true;
+    }).map((x) => x.paket);
+}
+function kartSayaci() {
+    const bos = (gun?.paketler || []).filter((p) => !kartBellek.cikti.some((x) => x.kim != null && x.paket === p));   // kartı bellekte olan paket adıyla karşılaştırıldı: aynı kapıdaki başka kişi onun yerine geçmesin
+    return { al: (p) => {
+        const ayni = bos.filter((q) => kartIzi(q) === kartIzi(p) && (q.listeNo == null || p.listeNo == null || q.listeNo === p.listeNo)), q = ayni.find((x) => x.listeNo === p.listeNo) || ayni[0];
+        if (q) { bos.splice(bos.indexOf(q), 1); q.listeNo ??= p.listeNo; }
+        return q || null;
+    } };
 }
 /* Yeni paketleri konumla → rotayı kur → Rota sekmesi. Gün içinde teslim başladıysa eski numaralar korunur, yeniler sona eklenir. */
 async function sirala(yeni) {
@@ -267,8 +307,110 @@ async function sirala(yeni) {
     sekme('rota');
 }
 
+/* ---------- görüntüden yazı (web): kurye uygulamasının ekran görüntüleri ya da etiket fotoğrafları ----------
+   Okuyucu (Tesseract, Apache-2.0) sitenin kendi dosyalarından ilk kullanımda iner (~6 MB, bir kez); görüntü telefondan ÇIKMAZ, saklanmaz. iPhone
+   uygulamasında Apple'ın okuyucusu var, bu yol orada kullanılmaz. İş bitince işçi kapatılır: telefonda ~150 MB bellek tutuyor. */
+const OKUYUCU = 'kutuphane/okuyucu/';
+const betikYukle = (ad) => new Promise((ok, red) => { const b = document.createElement('script'); b.src = ad; b.onload = ok; b.onerror = () => { b.remove(); red(new Error(`${ad} inmedi`)); }; document.head.appendChild(b); });
+async function okuyucuAc() {
+    if (!window.Tesseract) await betikYukle(`${OKUYUCU}tesseract.min.js`);
+    const kok = new URL(OKUYUCU, location.href).href.replace(/\/$/, '');
+    const isci = await window.Tesseract.createWorker('tur', 1, { workerPath: `${kok}/worker.min.js`, corePath: `${kok}/tesseract-core-simd-lstm.wasm.js`, langPath: kok, gzip: true, cacheMethod: 'none', workerBlobURL: false });
+    await isci.setParameters({ tessedit_pageseg_mode: '11', preserve_interword_spaces: '1' });   // dağınık yazı: üç sütunlu listede sütunları karıştırmıyor
+    return isci;
+}
+/* Tuvalin kendi süzgeci (filter) iPhone motorunda yok: gri burada hesaplanır. */
+function griYap(x) {
+    const p = x.getImageData(0, 0, x.canvas.width, x.canvas.height), v = p.data;
+    for (let i = 0; i < v.length; i += 4) v[i] = v[i + 1] = v[i + 2] = 0.2126 * v[i] + 0.7152 * v[i + 1] + 0.0722 * v[i + 2];
+    x.putImageData(p, 0, 0);
+}
+/* Kurye uygulamasının listesinde her kart renkli bir KUTUDUR (ölçüm 12-27, 4 gerçek görüntü): kutular arasında beyaz boşluk, solda numaralı mor çubuk. Yazı
+   sütununun hemen solundaki boş şerit yukarıdan aşağı okunur → kartların kesin sınırı. Kutunun sol kenarında köşe yuvarlaktır; kenar düzse kart orada ekranla
+   kesilmiştir. Yerler yazı sütununun başına (xt) oranla: her telefon eninde aynı düzen. Dönen: { xt, kutular, bitti } ya da null (kutulu liste değil). */
+function kartKutulari(g, sozler) {
+    const say = new Map(); for (const w of sozler) if (w.x > 0.25 && w.x < 0.45 && w.h < 0.03) for (const d of [-1, 0, 1]) { const q = Math.round(w.x * 500) + d; say.set(q, (say.get(q) || 0) + 1); }
+    const [enCok] = [...say].sort((a, b) => b[1] - a[1]); if (!enCok || enCok[1] < 3) return null;
+    const xt = enCok[0] / 500, N = Math.min(2400, g.naturalHeight), c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true }); c.width = 4; c.height = N;
+    const oku = (a, b) => { x.clearRect(0, 0, 4, N); x.drawImage(g, g.naturalWidth * a, 0, g.naturalWidth * (b - a), g.naturalHeight, 0, 0, 4, N); const p = x.getImageData(0, 0, 4, N).data; return (y) => [0, 1, 2].map((k) => (p[y * 16 + k] + p[y * 16 + 4 + k] + p[y * 16 + 8 + k] + p[y * 16 + 12 + k]) / 4); };
+    const serit = (a, b) => {   // o dikey şeritte renkli (beyaz olmayan) parçalar; mor: uygulamanın başlık ve çubuk rengi (kartların hiçbiri mor değil)
+        const renk = oku(a, b), o = []; let q = null;
+        for (let y = 0; y < N; y++) { const r = renk(y); if (Math.min(...r) < 244) { if (!q) o.push(q = { y0: y / N, top: [0, 0, 0] }); q.y1 = (y + 1) / N; r.forEach((v, k) => { q.top[k] += v; }); } else q = null; }
+        for (const k of o) { const [r, y, m] = k.top.map((v) => v / Math.round((k.y1 - k.y0) * N)); k.mor = y < r - 10 && m > r - 5; }
+        return o;
+    };
+    const alti = sozler.filter((w) => /^\W*da[gğ][iıl]t[iıl]m\W*$/iu.test(w.t) && w.y > 0.7).map((w) => w.y - 0.0155)[0] ?? null;      // alttaki çubuğun üst kenarı
+    const satir = sozler.filter((w) => Math.abs(w.x - xt) < 0.015), zemin = serit(xt - 0.028, xt - 0.008), kose = serit(xt * 0.496, xt * 0.51);
+    const baslik = Math.max(0, ...zemin.filter((k) => k.mor && k.y1 < 0.35).map((k) => k.y1));                                         // ekranın mor başlığının altı
+    const kutular = zemin.filter((k) => !k.mor && k.y1 - k.y0 > 0.006 && k.y0 > baslik && k.y0 < (alti ?? 0.9) - 0.002).filter((k) => {
+        const tepe = kose.filter((q) => q.y0 < k.y1 - 0.001 && q.y1 > k.y0 + 0.001), y0 = Math.min(...tepe.map((q) => q.y0)), y1 = Math.max(...tepe.map((q) => q.y1));
+        k.ust = tepe.length > 0 && y0 - k.y0 < 0.003; k.alt = tepe.length ? k.y1 - y1 < 0.003 : alti != null && alti - k.y1 < 0.004;
+        return k.ust || k.alt || satir.some((w) => w.y > k.y0 && w.y < k.y1);                    // yazısız parça ancak ekranın kenarında kesilmiş kart olabilir
+    });
+    const cubuk = oku(xt * 0.18, xt * 0.22), morCubuk = (k) => { const [r, y, m] = cubuk(Math.round((k.y0 + k.y1) / 2 * N)); return m - y > 90 && y < r; };
+    c.width = c.height = 0;
+    if (!kutular.length || !kutular.some((k) => satir.some((w) => w.y > k.y0 && w.y < k.y1)) || kutular.filter(morCubuk).length < kutular.length / 2) return null;   // çubuk yoksa kurye listesi değil (etiket fotoğrafı)
+    return { xt, kutular, bitti: alti == null ? undefined : alti - kutular.at(-1).y1 > 0.03 };
+}
+/* Çubuktaki numara: her çubuğun ortası (kesik kartta görünen boyu) ayrı satıra dizilir, beyaz rakam siyaha çevrilir, yalnız rakam aranır. */
+async function numaralar(isci, g, { xt, kutular }) {
+    const en = g.naturalWidth, boy = g.naturalHeight, kat = Math.min(4, 44 / (boy * 0.013)), a = en * xt * 0.2, gen = en * xt * 0.215, bosluk = 36;
+    const l = kutular.map((k) => { const o = (k.y0 + k.y1) / 2, kesik = k.ust || k.alt, y = kesik ? k.y0 + 0.004 : o - 0.013, h = kesik ? k.y1 - k.y0 - 0.008 : 0.026; return { y, h }; });
+    const c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true }); c.width = Math.round(gen * kat) + 80; c.height = Math.round(l.reduce((s, q) => s + Math.max(0, q.h) * boy * kat + bosluk, bosluk));
+    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = 'high';
+    let y = bosluk; for (const q of l) { q.u = y; if (q.h > 0.012) { x.drawImage(g, a, q.y * boy, gen, q.h * boy, 40, y, gen * kat, q.h * boy * kat); y += q.h * boy * kat; } q.v = y; y += bosluk; }
+    const p = x.getImageData(0, 0, c.width, c.height), v = p.data;
+    for (let i = 0; i < v.length; i += 4) { const kirmizi = v[i] > 150 && v[i + 1] < 70 && v[i + 2] < 90, e = Math.min(v[i], v[i + 1], v[i + 2]), ic = (i / 4) % c.width >= 40 && (i / 4) % c.width < c.width - 40; v[i] = v[i + 1] = v[i + 2] = ic && !kirmizi && e > 120 ? Math.max(0, 255 - (e - 120) * 2) : 255; }
+    x.putImageData(p, 0, 0);
+    await isci.setParameters({ tessedit_char_whitelist: '0123456789' });
+    const { data } = await isci.recognize(c, {}, { text: false, blocks: true });
+    await isci.setParameters({ tessedit_char_whitelist: '' });
+    const sozler = (data.blocks || []).flatMap((b) => b.paragraphs).flatMap((q) => q.lines).flatMap((q) => q.words).filter((w) => /^\d{1,3}$/.test(w.text) && w.confidence >= 50);
+    c.width = c.height = 0;
+    return l.map((q) => { const w = sozler.filter((s) => (s.bbox.y0 + s.bbox.y1) / 2 > q.u - 6 && (s.bbox.y0 + s.bbox.y1) / 2 < q.v + 6).sort((m, n) => n.confidence - m.confidence)[0]; return w ? Number(w.text) : null; });
+}
+/* Dönen: { metin } (etiket fotoğrafı ya da düz yazı) veya { metin: '', kartlar } (kurye listesi). */
+async function gorseliOku(isci, dosya) {
+    const adres = URL.createObjectURL(dosya);
+    try {
+        const g = new Image(); g.src = adres; await g.decode();
+        const en = g.naturalWidth, boy = g.naturalHeight, kat = en <= 1300 ? Math.min(2.5, 1800 / en) : Math.min(1, 2600 / Math.max(en, boy));   // ekran görüntüsü büyütülür, fotoğraf küçültülür
+        const c = document.createElement('canvas'); c.width = Math.round(en * kat); c.height = Math.round(boy * kat);
+        const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(g, 0, 0, c.width, c.height);
+        griYap(x);
+        const s = ((await isci.recognize(c, {}, { text: false, blocks: true })).data.blocks || []).flatMap((b) => b.paragraphs).flatMap((p) => p.lines).flatMap((l) => l.words.map((w) => ({ ...w, b: l.baseline ? (l.baseline.y0 + l.baseline.y1) / 2 : 0 }))).filter((w) => w.confidence >= 25)
+            .map((w) => ({ t: w.text, x: w.bbox.x0 / c.width, x1: w.bbox.x1 / c.width, y: w.bbox.y0 / c.height, h: (w.bbox.y1 - w.bbox.y0) / c.height, b: w.b / c.height }));   // b: satırın taban çizgisi
+        c.width = c.height = 0;
+        const liste = boy > en * 1.4 ? kartKutulari(g, s) : null;
+        if (!liste) return { metin: K.yerlerdenYazi(s) };
+        const no = await numaralar(isci, g, liste);
+        liste.kutular.forEach((k, i) => {   // çubuktan okunamayan numara için ilk okumadaki rakam da sayılır
+            const ilk = s.find((w) => w.x < liste.xt * 0.45 && w.y > k.y0 && w.y < k.y1 && /^\d{1,3}$/.test(w.t));
+            k.no = no[i] ?? (ilk ? Number(ilk.t) : null);
+        });
+        return { metin: '', kartlar: K.kutudanKartlar(s, liste.kutular, liste.xt, liste.bitti) };
+    } finally { URL.revokeObjectURL(adres); }
+}
+async function goruntuleriOku(dosyalar) {
+    const n = dosyalar.length; if (!n) return;
+    const ilerle = (b, y) => { $('#isleniyor').hidden = false; $('#ilerlemeCubuk').style.width = `${Math.round((b / n) * 90)}%`; $('#ilerlemeYazi').textContent = y; };
+    let isci = null; const okunan = [];
+    $('#gSec').disabled = true; $('#yukleUyari').innerHTML = '';
+    ilerle(0, 'Okuyucu hazırlanıyor…');
+    try {
+        isci = await okuyucuAc();
+        for (const [i, dosya] of dosyalar.entries()) { ilerle(i, `Görüntüler okunuyor… ${i + 1} / ${n}`); okunan.push(await gorseliOku(isci, dosya).catch(() => ({ metin: '' }))); }   // okunamayan görüntü de listeye girer: paket sessizce kaybolmaz
+    } catch {
+        $('#isleniyor').hidden = true;
+        $('#yukleUyari').innerHTML = '<div class="uyari hata"><b>Okuyucu açılmadı.</b> İnternete bağlı olduğundan emin ol, yeniden dene. Olmazsa görüntüyü Google Lens\'le aç, yazıyı kopyala, aşağıdaki kutuya yapıştır.</div>';
+        return;
+    } finally { $('#gSec').disabled = false; isci?.terminate(); }
+    try { await isle(okunan, { ekle: listeVar() && $('#ekleSec').checked }); }
+    finally { $('#isleniyor').hidden = true; }   // hepsi zaten listedeyse sıralama çalışmaz: "okunuyor…" kutusu açık kalıyordu
+}
+
 /* ---------- tek tek ekleme ("Metni Tara" ya da elle) — sıralama sonda bir kez ---------- */
-function bugununListesi() { if (!gun || gun.tarih !== bugun() || gun.ornek) { gun = { tarih: bugun(), ornek: false, paketler: [], rota: null }; ham.clear(); } return gun; }
+function bugununListesi() { if (!gun || gun.tarih !== bugun() || gun.ornek) { gun = { tarih: bugun(), ornek: false, paketler: [], rota: null }; hamSil(); } return gun; }
 async function tekEkle() {
     const a = $('#tekAdres').value.trim();
     if (!a) { tost('Kutu boş — dokun, “Metni Tara”'); return; }
@@ -300,6 +442,7 @@ function ozetCiz() {
     $('#gunCubuk').style.width = top ? `${Math.round((biten / top) * 100)}%` : '0';
     $('#gunYazi').textContent = `${biten} / ${top} paket bitti`;
     $('#tumDuraklar').textContent = `Sıradaki ${durakSiniri()} durak`;
+    $('#gonder').hidden = !r?.duraklar.some(bekliyor);
     $('#ekleKutu').hidden = !listeVar();
     $('#ekleYazi').textContent = `Bugünkü ${top} pakete ekle`;
 }
@@ -309,13 +452,16 @@ const kontrolluk = () => (gun?.paketler || []).filter((p) => p.kontrol && p.konu
 function uyariCiz() {
     const kutu = $('#rotaUyari');
     if (!gun) { kutu.innerHTML = ''; return; }
-    const yok = adresiYok(), kaba = konumuKaba(), net = kontrolluk();
-    $('#s-rota').classList.toggle('once-duzelt', yok.length + kaba.length + net.length > 0 && !gun.paketler.some((p) => p.durum !== 'bekliyor'));   // sabah: önce adresler
+    const yok = adresiYok(), kaba = konumuKaba(), net = kontrolluk(), baslamadi = !gun.paketler.some((p) => p.durum !== 'bekliyor');
+    $('#s-rota').classList.toggle('once-duzelt', baslamadi && (gun.eksik > 0 || yok.length + kaba.length + net.length > 0));   // sabah: önce eksik görüntü ve adresler
     let h = '';
     if (gun.tarih !== bugun()) h += `<div class="uyari"><b>Bu liste ${kac(gun.tarih)} tarihli.</b> Yeni gün için Ayarlar → Günü bitir.</div>`;
+    if (gun.gelen && baslamadi) h += `<div class="kart"><b>Bu sıra sana gönderildi.</b> <span class="ipucu">${gun.gelen.tarih === gun.tarih ? '' : `${new Date(`${gun.gelen.tarih}T12:00`).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' })} tarihli liste. `}“Yol tarifi”ne dokun, bitince “Teslim” de; sıradaki durak öne gelir.</span></div>`;
     if (gun.ornek) h += '<div class="uyari"><b>Örnek liste.</b> Adlar ve numaralar uydurma; çıkış noktası örnek. Gerçek gün için Ayarlar → Günü bitir.</div>';
+    if (gun.eksik && baslamadi) h += `<div class="uyari hata"><b>Listenin devamı eksik görünüyor.</b> Görüntüler listenin sonuna kadar gitmiyor ya da arada bir ekran atlanmış. Eksik ekranı da çekip ekle.
+        <button class="dugme ana genis" id="devamEkle" style="margin-top:10px">Görüntü ekle</button><button class="dugme genis" id="devamYok" style="margin-top:10px">Eksik yok, uyarıyı kaldır</button></div>`;
     if (yok.length + kaba.length + net.length) {
-        const yakl = kaba.filter((p) => p.konum.kaynak === 'yaklasik').length, orta = kaba.length - yakl, n = yok.length + orta, anahtarOner = n + yakl >= 3 && !ayar.googleAnahtar;   // birkaç adres elle düzeltilir; çoğu kabaysa asıl eksik anahtar
+        const yakl = kaba.filter((p) => p.konum.kaynak === 'yaklasik').length, orta = kaba.length - yakl, n = yok.length + orta, anahtarOner = n + yakl >= 3 && !ayar.googleAnahtar && !gun.gelen;   // birkaç adres elle düzeltilir; çoğu kabaysa asıl eksik anahtar
         h += `<div class="uyari${yok.length ? ' hata' : ''}">${n ? `<b>${n} paketin yeri belli değil.</b> ${yok.length ? `${yok.length} paket sıraya girmedi` : ''}${yok.length && orta ? ', ' : ''}${orta ? `${orta} paket mahallenin ortasında duruyor` : ''}. ` : ''}${yakl ? `<b>${yakl} paketin yeri yaklaşık.</b> ` : ''}${net.length ? `<b>${net.length} paketin adresi net okunamadı.</b> Etikete bir bak.` : ''}
             ${anahtarOner ? '<p style="margin:8px 0 0">Google anahtarı girersen bunların çoğu kendiliğinden bulunur.</p><button class="dugme ana genis" id="anahtaraGit" style="margin-top:10px">Google anahtarı gir</button>' : ''}
             <button class="dugme${anahtarOner ? '' : ' ana'} genis" id="sirayla" style="margin-top:10px">Sırayla düzelt</button>
@@ -481,7 +627,7 @@ async function haritaCiz() {
     if (!haritaAcik || benim !== cizimSirasi) return;   // kitaplık inerken başka sekmeye geçilmiş ya da yeni çizim istenmiş
     $('#haritaG').hidden = !G; $('#harita').hidden = !!G;
     const zeminsiz = g && !G && !secimIstegi;
-    $('#haritaYazi').textContent = secimIstegi ? secimYazi : zeminsiz ? `Google haritası açılamadı (${gNeden}). Google'ın bulduğu yerler başka haritada gösterilemediği için zemin boş; sıra doğru.` : 'Numaralı noktalar rota sırasıdır.';
+    $('#haritaYazi').textContent = secimIstegi ? secimYazi : zeminsiz && gun?.gelen && !ayar.googleAnahtar ? 'Bu yerleri Google buldu, haritası bu telefonda açılmıyor. Sıra doğru, “Yol tarifi” çalışır.' : zeminsiz ? `Google haritası açılamadı (${gNeden}). Google'ın bulduğu yerler başka haritada gösterilemediği için zemin boş; sıra doğru.` : 'Numaralı noktalar rota sırasıdır.';
     const n = haritaNoktalari().filter((x) => G || zeminsiz || !x.g);
     if (G) googleCiz(G, n); else leafletCiz(n, !zeminsiz);
 }
@@ -730,6 +876,40 @@ function cikisYap(lat, lng, ad, g = false) {
     if (gun?.paketler?.length) yenidenSirala(); else ciz();
 }
 
+/* ---------- listeyi gönder / gelen listeyi aç ---------- */
+/* Sırası çıkmış liste bir bağlantıyla arkadaşa gider: açan kişide anahtar, kurulum, fotoğraf gerekmez. Ad ve telefon zaten yok; adresler bağlantının "#"
+   parçasında durur, sunucuya gitmez. Google'ın bulduğu yerlerin işareti (g) korunur: açan tarafta da başka haritanın üstüne çizilmez. */
+const SITE = /^https?:$/.test(location.protocol) ? location.origin + location.pathname.replace(/index\.html$/, '') : String(window.__kargoSite || '');
+async function listeGonder() {
+    const d = (gun?.rota?.duraklar || []).filter(bekliyor), l = [...d.flatMap(durakPaketleri).filter((p) => p.durum === 'bekliyor'), ...adresiYok()];
+    if (!l.length) { tost('Gönderilecek durak yok'); return; }
+    const kod = await K.listeKodla({ tarih: gun.tarih, cikis: gun.rota.cikis, donus: ayar.donus, paketler: l.map((p) => ({ ...p, konum: p.konum && { ...p.konum, g: googledan(p) } })) });
+    const url = `${SITE}#liste=${kod}`, km = d.reduce((t, x) => t + x.m, 0) / 1000, metin = `Kargo sırası: ${d.length} durak, ${km.toFixed(1).replace('.', ',')} km. Bağlantıya dokun, sırayla aç.${url.length > 2000 ? ` Açılmazsa bu iletinin tamamını kopyala, ${SITE} sayfasındaki kutuya yapıştır.` : ''}`;
+    if (yerel) { yerelIste('paylas', { metin, url }); return; }
+    if (navigator.share) { try { await navigator.share({ title: 'Kargo sırası', text: metin, url }); } catch (e) { if (e?.name !== 'AbortError') await kopyala(`${metin}\n${url}`); } return; }
+    await kopyala(`${metin}\n${url}`);
+}
+async function kopyala(y) { try { await navigator.clipboard.writeText(y); tost('Bağlantı kopyalandı, mesaja yapıştır'); } catch { prompt('Bağlantıyı kopyala:', y); } }
+/* Bağlantı ~45 paketten sonra 2.000 harfi aşıyor; bazı mesaj uygulamaları uzun bağlantının yalnız başını dokunulur yapıyor (yarım liste açılmaz, "eksik" denir).
+   O zaman iletinin TAMAMI kopyalanıp Yükle'deki kutuya yapıştırılır: aynı liste oradan da açılır. */
+const LISTE_IZI = /#liste=([01][A-Za-z0-9_-]{8,})/;
+async function gelenListe(yazi = location.hash) {
+    const m = LISTE_IZI.exec(yazi);
+    if (!m) return false;
+    if (yazi === location.hash) history.replaceState(null, '', location.pathname + location.search);
+    const iz = K.karma(m[1]);
+    if (gun?.gelen?.iz === iz) { ciz(); sekme('rota'); return true; }   // aynı bağlantıya yeniden dokunuldu: işaretlenen teslimler silinmez
+    const l = await K.listeCoz(m[1]), iyi = l && l.paketler.every((p) => !p.konum || icinde(p.konum.lat, p.konum.lng));
+    if (!iyi) { sekme('yukle'); $('#yukleUyari').innerHTML = '<div class="uyari"><b>Bağlantı eksik gelmiş.</b> Sana gelen iletinin tamamını kopyala, yukarıdaki kutuya yapıştır, “Sırala”ya dokun.</div>'; return true; }
+    if (listeVar() && !confirm(`Bugünkü ${gun.paketler.length} paketlik listen silinip yerine gelen ${l.paketler.length} paketlik liste konacak. Devam?`)) return true;
+    gun = { tarih: bugun(), ornek: false, kilit: true, gelen: { iz, tarih: l.tarih }, paketler: l.paketler, rota: null }; hamSil();
+    const c = l.cikis && icinde(l.cikis.lat, l.cikis.lng) ? l.cikis : ayar.cikis || l.paketler.find((p) => p.konum)?.konum;
+    if (c) rotaKur({ baslangic: { lat: c.lat, lng: c.lng, ad: c.ad || 'ilk durak', ...(c.g ? { g: 1 } : {}) }, etiketKoru: true, sabit: true }); else gunKaydet();
+    $('#yukleUyari').innerHTML = ''; ciz(); sekme('rota');
+    return true;
+}
+const baglantiGeldi = () => { anahtarBaglantisi(); gelenListe(); };   // hangisiyse o çalışır
+
 /* ---------- örnek (uydurma etiketler — adlar / telefonlar / numaralar uydurma) ---------- */
 function ornekMetin() {
     const rnd = K.tohumluRastgele(window.__kargoTohum ?? (Date.now() % 100000));   // sınama sabit tohum verebilir
@@ -853,9 +1033,17 @@ window.KargoUygulama = {
     /* Çekilmiş fotoğraflar: [{ metin, barkodlar }] — aynı paketin ikinci fotoğrafı barkodundan tanınır, eklenmez. */
     async toplu(liste) {
         bugununListesi();
-        let no = Math.max(0, ...gun.paketler.map((p) => p.no)), zaten = 0, tamamlanan = 0; const yeni = [];
-        for (const x of liste || []) {
-            const { metin = '', barkodlar = [] } = typeof x === 'string' ? { metin: x } : x;
+        let no = Math.max(0, ...gun.paketler.map((p) => p.no)), zaten = 0; kartUnut();
+        const parcalar = K.listeleriAc((liste || []).map((y) => (typeof y === 'string' ? { metin: y } : { metin: '', ...y })), kartBellek), yeni = kartlariTamamla(parcalar.guncel), varOlan = kartSayaci(); let tamamlanan = yeni.length;
+        if (parcalar.tekrar != null) { gun.eksik = parcalar.devam || 0; zaten = parcalar.tekrar - tamamlanan; }
+        for (const x of parcalar) {
+            const { metin = '', barkodlar = [], liste: listeden = false, listeNo = null, kontrol = false } = x;
+            if (listeden) {
+                const p = Object.assign(paketOlustur(no + 1, metin), listeNo != null ? { listeNo } : {}, kontrol ? { kontrol } : {});
+                const q = varOlan.al(p); x.kart.paket = q || p;
+                if (q) { zaten++; ham.delete(p.no); } else { no++; gun.paketler.push(p); yeni.push(p); }
+                continue;
+            }
             const eski = barkodlaBul(barkodlar);
             if (eski) {
                 const q = paketOlustur(-1, metin); ham.delete(-1);
@@ -867,7 +1055,7 @@ window.KargoUygulama = {
         gunKaydet();
         if (yeni.length) await sirala(yeni); else ciz();
         const eklenen = yeni.length - tamamlanan;
-        if (zaten || tamamlanan) tost([`${eklenen} paket eklendi`, tamamlanan && `${tamamlanan} paketin adresi tamamlandı`, zaten && `${zaten} fotoğraf tekrar`].filter(Boolean).join(', '));
+        if (zaten > 0 || tamamlanan) tost(eklemeOzeti(eklenen, tamamlanan, zaten));
         return { eklenen, tamamlanan, zaten };
     },
     ilerleme(b, t) { $('#isleniyor').hidden = b >= t; $('#ilerlemeCubuk').style.width = `${Math.round((b / Math.max(1, t)) * 90)}%`; $('#ilerlemeYazi').textContent = `Fotoğraflar okunuyor… ${b} / ${t}`; },
@@ -900,9 +1088,10 @@ function baglan() {
         if (!m) {
             try { m = await panodan(); } catch { tost('Pano okunamadı — kutuya uzun bas, “Yapıştır” de'); $('#metin').focus(); return; }
             if (!m) { tost('Pano boş — önce fotoğrafları oku'); return; }
-            if (!/#{2,}\s*PAKET/i.test(m) && !K.etiketCoz(m).sokaklar.length) { $('#metin').value = m; siralaDugmesi(); tost('Panodaki yazıda adres görünmüyor — bak, doğruysa Sırala'); return; }
+            if (!/#{2,}\s*PAKET/i.test(m) && !LISTE_IZI.test(m) && !K.etiketCoz(m).sokaklar.length) { $('#metin').value = m; siralaDugmesi(); tost('Panodaki yazıda adres görünmüyor — bak, doğruysa Sırala'); return; }
         }
         $('#sirala').disabled = true;
+        if (LISTE_IZI.test(m)) { try { await gelenListe(m); } finally { $('#metin').value = ''; $('#sirala').disabled = false; siralaDugmesi(); } return; }
         try { await isle(m, { ekle: listeVar() && $('#ekleSec').checked }); } finally { $('#sirala').disabled = false; siralaDugmesi(); }
     });
     $('#tekEkle').addEventListener('click', tekEkle);
@@ -935,9 +1124,11 @@ function baglan() {
         if (u.startsWith('http')) window.open(u, '_blank', 'noopener'); else window.location.href = u;
     });
     document.addEventListener('click', (e) => {
-        const t = e.target.closest('[data-duzelt],[data-teslim],[data-olmadi],[data-geri],#sirayla,#simdiSirala,#anahtaraGit,#kAnahtar,#kCikisSec,#kGec');
+        const t = e.target.closest('[data-duzelt],[data-teslim],[data-olmadi],[data-geri],#devamEkle,#devamYok,#sirayla,#simdiSirala,#anahtaraGit,#kAnahtar,#kCikisSec,#kGec');
         if (!t) return;
         if (t.id === 'sirayla') siraylaDuzelt();
+        else if (t.id === 'devamEkle') { sekme('yukle'); $('#ekleSec').checked = true; }
+        else if (t.id === 'devamYok') { gun.eksik = 0; gunKaydet(); uyariCiz(); }
         else if (t.id === 'simdiSirala') simdi();
         else if (t.id === 'anahtaraGit' || t.id === 'kAnahtar') anahtaraGit();
         else if (t.id === 'kCikisSec') ayarAc();
@@ -988,7 +1179,10 @@ function baglan() {
         if (!p.konum) { tost('Adres bulunamadı — haritadan seç'); return; }
         cikisYap(p.konum.lat, p.konum.lng, a, googledan(p)); ayarAc();
     });
-    window.addEventListener('hashchange', anahtarBaglantisi);
+    window.addEventListener('hashchange', baglantiGeldi);
+    $('#gonder').addEventListener('click', listeGonder);
+    $('#gSec').addEventListener('click', () => $('#gDosya').click());
+    $('#gDosya').addEventListener('change', async (e) => { const l = [...e.target.files]; e.target.value = ''; await goruntuleriOku(l); });
     $('#anahtarTamam').addEventListener('click', () => { $('#anahtarGeldi').hidden = true; });
     $('#anahtarKopyala').addEventListener('click', async () => {
         try { await navigator.clipboard.writeText(ayar.googleAnahtar); tost('Anahtar kopyalandı'); } catch { ayarAc(); $('#googleAnahtar').focus(); $('#googleAnahtar').select(); tost('Seçili anahtarı kopyala'); }
@@ -1016,7 +1210,7 @@ function baglan() {
         } catch { tost('Yazı tanınmadı'); }
     });
     $('#gunuBitir').addEventListener('click', () => {
-        gun = null; ham.clear(); sil('ks-gun');
+        gun = null; hamSil(); sil('ks-gun');
         $('#ayarlar').close(); ciz(); sekme('yukle'); tost('Liste silindi');
     });
     $('#kilit').addEventListener('change', () => {
@@ -1032,6 +1226,7 @@ function baglan() {
 /* ---------- açılış ---------- */
 async function ac() {
     $('#tarih').textContent = new Date().toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' });
+    document.documentElement.classList.toggle('ios', /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));   // kestirme ve “Metni Tara” yalnız orada var
     document.documentElement.classList.toggle('yerel', !!yerel);   // iPhone uygulaması: kamera düğmeleri görünür, kestirme anlatımı gizlenir
     try {
         const veri = (ad) => fetch(ad).then((r) => r.json()), [y, s, a] = await Promise.all([veri('yol.json'), veri('sokak.json'), veri('acik.json').catch(() => null)]);
@@ -1045,7 +1240,7 @@ async function ac() {
     siralaDugmesi();
     ciz();
     sekme(gun?.rota ? 'rota' : 'yukle');
-    anahtarBaglantisi();
+    baglantiGeldi();
     if ('serviceWorker' in navigator && window.isSecureContext && !yerel) navigator.serviceWorker.register('sw.js').catch(() => {});   // https ya da localhost
     yerelIste('hazir');
 }
