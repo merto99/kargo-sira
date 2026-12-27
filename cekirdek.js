@@ -147,7 +147,7 @@ function binaAdi(w, sonuc) {
     let k = -1;
     w.forEach((x, i) => {
         if (KES_SOZ.has(x) || TUR_SOZ[x] || x === 'blok') k = Math.max(k, i);
-        if (/^(no|n0|numara|kapi|d|daire|k|kat)$/.test(x) && /^\d+$/.test(w[i + 1] || '')) k = Math.max(k, i + 1);
+        if (/^(no|n0|numara|kapi|d|daire|k|kat)$/.test(x) && /^\d+[a-h]?$/.test(w[i + 1] || '')) k = Math.max(k, i + 1);   // "No:14A Kartal Delux" → ad "Kartal Delux"
     });
     const r = w.slice(k + 1);
     while (r.length > 1 && (/^\d+$/.test(r[0]) ? [sonuc.kapi, sonuc.daire].includes(Number(r[0])) : r[0].length === 1 && r[0] === sonuc.kapiHarf.toLowerCase())) r.shift();
@@ -208,6 +208,8 @@ function etiketCoz(metin) {
     if (site) { const w = binaAdi(site[1].split(' '), sonuc); if (w.length) sonuc.site = asilParca(asil, w.join(' ') + ' ' + site[2]); }
     const apt = A.match(/((?:[a-z0-9]+ ){0,3}[a-z0-9]+) (apartmani|apartman|apt)\b/);
     if (apt) { const w = binaAdi(apt[1].split(' '), sonuc); if (w.length) sonuc.apt = asilParca(asil, w.join(' ') + ' ' + apt[2]); }
+    const otel = sonuc.site || sonuc.apt ? null : A.match(/((?:[a-z0-9]+ ){0,3}[a-z0-9]+) (oteli|otel|hotel|pansiyonu|pansiyon|motel|resort|tatil koyu)\b/);   // "Kumsal Önü Caddesi Yakamoz Otel"
+    if (otel) { const w = binaAdi(otel[1].split(' '), sonuc); if (w.length) sonuc.site = asilParca(asil, w.join(' ') + ' ' + otel[2]); }
     sonuc._A = A; sonuc._asil = asil;
     // kargo (takip) numarası: TÜM metinde en uzun 10–20 haneli rakam dizisi, telefon kalıbı hariç
     const tum = String(metin || '');
@@ -364,13 +366,44 @@ function ayniYerAdi(a, b) {   // "Güneş Sitesi B Blok" = "Güneş Sitesi" · "
     const x = yerSozleri(a), y = yerSozleri(b);
     return !!x.length && x.length === y.length && x.every((w, i) => w === y[i] || (w.length > 4 && benzerlik(w, y[i]) >= 0.8));
 }
+/* YER ADIYLA ARAMA (Google Places, 12-27): site, otel ve apartmanın yerini adı sokağından iyi anlatır (10 gerçek adresin 6'sı ancak adıyla bulundu). Google adı
+   bulamayınca İLGİSİZ bir yer öneriyor ("Kartal Delux" → "Delüx Ada konutları"): tür sözcükleri atılıp kalan özel ad bitişik karşılaştırılır
+   ("mavikent sitesi" = "Mavi Kent" · "yakamoz otel" = "Yakamoz Beach Resort"); rakam birebir ("2. Etap" ≠ "3. Etap"). Dönen: tutan ilk yer ya da null. */
+const YER_CINS = new Set([...YER_TUR, 'otel', 'oteli', 'hotel', 'motel', 'pansiyon', 'pansiyonu', 'beach', 'resort', 'spa', 'residence', 'residance', 'rezidans', 'konutlari', 'konut', 'evleri', 'evler', 'villalari', 'apart', 'tatil', 'koyu', 'etap']);
+const ozAd = (ad) => { const w = duz(ad || '').split(' ').filter((x) => x && !YER_CINS.has(x)); return { h: w.filter((x) => !/\d/.test(x)).join(''), r: w.filter((x) => /\d/.test(x)).join(' ') }; };
+function yerAdiTutar(bulunan, aranan, blok) {
+    const a = ozAd(bulunan), b = ozAd(aranan);
+    if (b.h.length < 4 || !a.h) return false;
+    const blokRakami = /^\d+$/.test(blok || '') ? String(blok) : '';
+    if (a.r !== b.r && !(a.r === blokRakami && !b.r) && !(a.r === '' && b.r === blokRakami)) return false;
+    return a.h === b.h || (b.h.length > 5 && Math.abs(a.h.length - b.h.length) < 3 && benzerlik(a.h, b.h) >= 0.85);
+}
+/** @param {{ad: string, adres: string, lat: number, lng: number}[]} yerler */
+function yerSec(yerler, p) {
+    const tutan = yerler.filter((y) => yerAdiTutar(y.ad, p.site || p.apt, p.blok));
+    if (!tutan.length) return null;
+    const mah = p.mahalle ? duz(p.mahalle) : '', ayniMah = (y) => mah && duz(y.adres || '').split(' ').join(' ').startsWith(mah);
+    return tutan.find(ayniMah) || (tutan.length === 1 || !mah ? tutan[0] : tutan.every((y) => mesafe(y, tutan[0]) < 400) ? tutan[0] : null);   // aynı adda iki uzak yer: kurye bakar
+}
+/* SOKAĞIN ÜSTÜNDEKİ YERLER: adres aramasının hiç bilmediği sokakta bile kapı numaralı işletmeler var (12-27: "Ali Uzun Sokak" bulunamıyordu, No:3 ve No:9
+   haritada). Adresinde AYNI yol geçen yerlerden numarası en yakın olanı; 10 numara içindeyse komşu kapı, değilse sokak. */
+function sokaktanSec(yerler, p) {
+    const ist = ayir(p.sokakAd || '')[0].split(' ').filter(Boolean), b = ist.join('');
+    if (b.length < 3) return null;
+    const ayni = (w) => { const s = w.slice(-ist.length), a = s.join(''); return a === b || (!/\d/.test(a + b) && (benzerlik(a, b) >= 0.85 || (ist.length > 2 && s.length > 1 && s.slice(-2).join('') === ist.slice(-2).join('')))); };
+    const mah = p.mahalle ? duz(p.mahalle) : '';
+    const l = yerler.map((y) => ({ y, e: etiketCoz(y.adres) })).filter(({ y, e }) => e.sokaklar.some((s) => ayni(s.kelime)) && (!mah || duz(y.adres).includes(mah)));
+    if (!l.length) return null;
+    const fark = ({ e }) => (p.kapi != null && e.kapi != null ? Math.abs(e.kapi - p.kapi) : 999), en = l.sort((x, z) => fark(x) - fark(z))[0];
+    return { lat: en.y.lat, lng: en.y.lng, kalite: fark(en) <= 10 ? 'komsu' : 'sokak' };
+}
 function googleKalitesi(x, p) {
     const parca = (...t) => (x.addressComponents || []).find((c) => (c.types || []).some((y) => t.includes(y)))?.longText || '';
     const cek = (s) => ayir(s || '')[0].replace(/ /g, ''), yol = cek(parca('route')), istenen = cek(p.sokakAd);
     const ayniSokak = !!yol && !!istenen && (yol === istenen || benzerlik(yol, istenen) >= 0.8);   // benzerlik: okuma hatası ("Demirei"); rakamlar birebir
     const mah = duz(parca('administrative_area_level_4', 'neighborhood', 'sublocality')), baskaMahalle = !!mah && !!p.mahalle && !mah.includes(duz(p.mahalle));
     if ((p.site || p.apt) && (ayniSokak || !baskaMahalle) && ayniYerAdi(parca('premise', 'establishment', 'point_of_interest', 'subpremise'), p.site || p.apt)) return 'kapi';
-    if (!ayniSokak) return 'yaklasik';
+    if (!ayniSokak) return !istenen && p.site && yol.length > 6 && yol.startsWith(ozAd(p.site).h) ? 'sokak' : 'yaklasik';   // "Özkomşular Sitesi" → "Özkomşular Sitesi Yolu": sitenin kendi yolu
     const no = /\d+/.exec(parca('street_number'))?.[0];
     return /^(ROOFTOP|RANGE_INTERPOLATED)$/.test(x.granularity) && p.kapi != null && no === String(p.kapi) ? 'kapi' : 'sokak';   // doğru sokak, başka kapı → "sokak"
 }
@@ -711,7 +744,7 @@ function kesinCoz(C, N, { donus = false } = {}) {
     return sira.reverse();
 }
 
-kok.KargoCekirdek = { kapiAnlatir, ayniYol, ayniYerAdi, googleKalitesi, adresAnahtari, ogrenilenBul, konumOku, karma, duz, hafif, ayir, lev, benzerlik, mesafe, paketlereBol, etiketCoz, satirlariSec, asilParca, sozlukKur, mahalleEsle, kanon, acikKapi, osmKonumu, komsuSokak,
+kok.KargoCekirdek = { kapiAnlatir, ayniYol, ayniYerAdi, googleKalitesi, yerAdiTutar, yerSec, sokaktanSec, adresAnahtari, ogrenilenBul, konumOku, karma, duz, hafif, ayir, lev, benzerlik, mesafe, paketlereBol, etiketCoz, satirlariSec, asilParca, sozlukKur, mahalleEsle, kanon, acikKapi, osmKonumu, komsuSokak,
     sokakEsle, etiketiSozlukle, sokakKonumu, agKur, yaslan, matrisKur, rotaCoz, rotaMaliyeti, kesinCoz, tohumluRastgele };
 if (typeof module !== 'undefined' && module.exports) module.exports = kok.KargoCekirdek;
 })(typeof window !== 'undefined' ? window : globalThis);

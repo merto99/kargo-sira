@@ -9,8 +9,8 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const KUTU = { g: [37.66, 37.95], b: [27.12, 27.47] };   // Kuşadası ilçesi (Davutlar / Güzelçamlı dahil)
 const icinde = (lat, lng) => lat > KUTU.g[0] && lat < KUTU.g[1] && lng > KUTU.b[0] && lng < KUTU.b[1];
-const KESIN = new Set(['ogrenildi', 'elle', 'kapi', 'komsu']);   // yol tarifi KOORDİNATLA (ötekilerde adres yazısıyla: kapıyı harita uygulaması bulur)
-const ROZET = { ogrenildi: ['öğrenildi', 'r-ogrenildi'], elle: ['elle', 'r-elle'], kapi: ['kapı', 'r-kapi'], komsu: ['komşu kapı', 'r-komsu'],
+const KESIN = new Set(['ogrenildi', 'elle', 'kapi', 'ad', 'komsu']);   // yol tarifi KOORDİNATLA (ötekilerde adres yazısıyla: kapıyı harita uygulaması bulur)
+const ROZET = { ogrenildi: ['öğrenildi', 'r-ogrenildi'], elle: ['elle', 'r-elle'], kapi: ['kapı', 'r-kapi'], ad: ['adıyla bulundu', 'r-kapi'], komsu: ['komşu kapı', 'r-komsu'],
     sokakno: ['sokak · no', 'r-sokakno'], sokak: ['sokak', 'r-sokak'], yaklasik: ['yaklaşık', 'r-yaklasik'], mahalle: ['mahalle', 'r-mahalle'] };
 const KABA = new Set(['mahalle', 'yaklasik']);
 const ILCE_SAYFA = 'https://keos.kusadasi.bel.tr/imardurumu/';   // belediyenin herkese açık adres sorgusu (Mahalle → Sokak → Kapı No)
@@ -35,6 +35,8 @@ const onbellek = oku('ks-onbellek', {}); // adres anahtarı → { lat, lng, kali
 let googleDurum = '', googleDur = false;   // googleDur: anahtar / sınır hatası — yeni anahtara ya da yeniden sınamaya dek sorulmaz
 const GOOGLE_AYLIK = 9500;               // ücretsiz sınır ayda 10.000: uygulama bunun üstüne HİÇ sormaz
 let googleSayac = oku('ks-google-sayac', { ay: '', n: 0 });
+const YER_AYLIK = 4000;                  // yer adı araması (Places Text Search Pro) ayda 5.000'e kadar ücretsiz, sonrası adres aramasından altı kat pahalı
+let yerSayac = oku('ks-yer-sayac', { ay: '', n: 0 }), yerKapali = false;   // yerKapali: bu anahtarda Places açık değil — adres araması yine çalışır
 const ayarKaydet = () => yaz('ks-ayar', ayar);
 const gunKaydet = () => yaz('ks-gun', gun);
 
@@ -50,7 +52,7 @@ function satir2(p) {
     return [p.sokakAd && p.site ? p.site : '', p.blok ? `${p.blok} Blok` : '', p.sokakAd || p.site ? p.apt : '', p.daire != null ? `D:${p.daire}` : '',
         p.kat != null ? `Kat ${p.kat}` : '', p.mahalle ? `${p.mahalle} Mah.` : ''].filter(Boolean).join(' · ');
 }
-const hedefYazisi = (p) => [p.sokakAd ? `${p.sokakAd}${p.kapi != null ? ` No:${p.kapi}${p.kapiHarf || ''}` : ''}` : '', p.site || p.apt || '',
+const hedefYazisi = (p) => [p.sokakAd ? `${p.sokakAd}${p.kapi != null ? ` No:${p.kapi}${p.kapiHarf || ''}` : ''}` : '', p.sokakAd && p.kapi != null ? '' : p.site || p.apt || '',   // sokak + kapı belliyken site adı Google'ı başka kapıya çekiyor (12-27: No:14A → No:22)
     p.mahalle ? `${p.mahalle} Mahallesi` : '', 'Kuşadası', 'Aydın'].filter(Boolean).join(', ');
 const sure = (sn) => sn < 90 ? `${Math.round(sn)} sn` : `${Math.round(sn / 60)} dk`;
 const uzaklik = (m) => m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`;
@@ -119,6 +121,25 @@ async function googleKodla(adres, p) {
         return x ? { lat: x.location.latitude, lng: x.location.longitude, kalite: p ? K.googleKalitesi(x, p) : 'yaklasik' } : null;
     } catch { googleDurum = 'bağlantı kurulamadı'; return null; }
 }
+/* Yer adıyla: yalnız adresin kapısı bulunamadıysa ve etikette site / otel / apartman adı varsa. Alıcının adı gitmez, yalnız yerin adı + mahalle. */
+const yerSayisi = () => { const ay = bugun().slice(0, 7); if (yerSayac.ay !== ay) yerSayac = { ay, n: 0 }; return yerSayac.n; };
+async function yerAra(metin) {
+    if (yerKapali || yerSayisi() >= YER_AYLIK) return [];
+    const r = await fetch(`https://places.googleapis.com/v1/places:searchText?${new URLSearchParams({ key: ayar.googleAnahtar, fields: 'places.displayName,places.formattedAddress,places.location' })}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ textQuery: metin, languageCode: 'tr', regionCode: 'TR', pageSize: 10, locationRestriction: { rectangle: { low: { latitude: KUTU.g[0], longitude: KUTU.b[0] }, high: { latitude: KUTU.g[1], longitude: KUTU.b[1] } } } }) });
+    if (!r.ok) { yerKapali = r.status !== 429; return []; }   // 403: bu anahtarda Places kapalı — bir daha sorulmaz, adres aramasının durumu değişmez
+    yerSayac.n = yerSayisi() + 1; yaz('ks-yer-sayac', yerSayac);
+    return ((await r.json()).places || []).map((x) => ({ ad: x.displayName?.text || '', adres: x.formattedAddress || '', lat: x.location?.latitude, lng: x.location?.longitude })).filter((x) => icinde(x.lat, x.lng));
+}
+/* Kapısı bulunamayan adres: önce yerin adıyla, sokağı da bilinmiyorsa o sokaktaki işletmelerden. */
+async function googleYerden(p, g) {
+    try {
+        const ad = p.site || p.apt, son = [p.mahalle || '', 'Kuşadası'].filter(Boolean).join(', ');
+        const y = ad ? K.yerSec(await yerAra(`${ad}, ${son}`), p) : null;
+        if (y) return { lat: y.lat, lng: y.lng, kalite: 'ad' };
+        return p.sokakAd && (!g || g.kalite === 'yaklasik') ? K.sokaktanSec(await yerAra(`${p.sokakAd.split(' ').slice(-3).join(' ')}, ${son}`), p) : null;   // uzun ad kısaltılır: "Şehit Er Ali Veli Uzun Sk" 2 yer, "Veli Uzun Sk" 10 yer buluyor
+    } catch { return null; }
+}
 async function konumla(p) {
     const a = anahtar(p), yer = (x, kaynak, ek) => { p.konum = { lat: x.lat, lng: x.lng, kaynak, ...(x === g ? { g: 1 } : {}), ...ek }; };   // g: yer Google'dan (haritada gösterme kuralı) · acik: işletme kaydından
     let g = null;
@@ -128,9 +149,10 @@ async function konumla(p) {
     if (ob && Date.now() - ob.t < 30 * 864e5) g = ob;
     else if (ayar.googleAnahtar && !googleDur && navigator.onLine !== false && (p.sokakAd || p.site || p.apt)) {
         g = await googleKodla(hedefYazisi(p), p);
+        if (g?.kalite !== 'kapi' && !googleDur) g = await googleYerden(p, g) || g;
         if (g) { onbellek[a] = { ...g, t: Date.now() }; yaz('ks-onbellek', onbellek); }
     }
-    if (g?.kalite === 'kapi') return yer(g, 'kapi');
+    if (/^(kapi|ad|komsu)$/.test(g?.kalite || '')) return yer(g, g.kalite);
     if (o?.yakin) return yer(o, 'komsu');
     const sk = p.sokakId != null ? soz.sokaklar[p.sokakId] : null, k = sk ? K.sokakKonumu(sk, p.kapi) : null;
     const zayif = sk?.acik === 1;   // sokağı tek bir işletme kaydı biliyor (ölçüm: dörtte biri yanlış yerde) → "yaklaşık", kurye bakar
@@ -425,7 +447,7 @@ function leafletYukle() {
 /* HANGİ HARİTA: Google'ın bulduğu yer Google dışındaki bir haritada GÖSTERİLEMEZ (Maps Service Specific Terms 6.2), haritasız kullanılabilir (6.1).
    Listede Google'dan gelen yer varsa Google haritası (aynı anahtar, ayda 10.000 açılış ücretsiz) · o açılamazsa zeminsiz nokta çizimi ·
    Google'dan gelen yer yoksa OpenStreetMap. Elle seçimde Google haritası yoksa OSM üstünde yalnız Google'dan GELMEYEN noktalar durur. */
-const googledan = (p) => !!p?.konum && (!!p.konum.g || p.konum.kaynak === 'kapi' || (p.konum.kaynak === 'yaklasik' && !p.konum.acik));
+const googledan = (p) => !!p?.konum && (!!p.konum.g || p.konum.kaynak === 'kapi' || p.konum.kaynak === 'ad' || (p.konum.kaynak === 'yaklasik' && !p.konum.acik));
 const googleVar = () => !!(ayar.cikis?.g || gun?.rota?.cikis?.g || gun?.paketler.some(googledan));
 function haritaNoktalari() {   // [{ lat, lng, no, yazi, sinif, baslik, alt, g }] — ilki çıkış, sonra rota sırası
     const r = gun?.rota, c = r?.cikis || ayar.cikis, n = [];
@@ -679,8 +701,18 @@ function geriAl(no) { for (const p of gun.paketler.filter((x) => x.sira === no))
     if (!gun.rota?.duraklar.some((d) => d.no === no)) yenidenSirala(); else ciz(); }
 
 /* ---------- ayarlar ---------- */
-function anahtariDegistir(a) { ayar.googleAnahtar = a; googleDur = false; googleDurum = ''; }
-const googleSayiYaz = () => { $('#googleSayi').textContent = `Bu ay ${googleSayisi().toLocaleString('tr-TR')} adres soruldu.`; };
+function anahtariDegistir(a) { ayar.googleAnahtar = a; googleDur = false; googleDurum = ''; yerKapali = false; }
+/* ANAHTAR BAĞLANTISI: bilgisayar ekranındaki karekod telefonla okutulur (…/#anahtar=…), anahtar elle yazılmaz. "#" sonrası sunucuya gitmez; okununca adresten ve
+   geçmişten silinir. Kayıtlı başka anahtar varsa sorulur. iPhone uygulamasında anahtar derlemeyle gelir (__kargoAnahtar; herkese açık sayfada YOK). */
+function anahtarBaglantisi() {
+    const m = /^#anahtar=([A-Za-z0-9_-]{20,80})$/.exec(location.hash);
+    if (!m) { if (!ayar.googleAnahtar && window.__kargoAnahtar) { anahtariDegistir(String(window.__kargoAnahtar)); ayarKaydet(); } return; }
+    history.replaceState(null, '', location.pathname + location.search);
+    if (ayar.googleAnahtar && ayar.googleAnahtar !== m[1] && !confirm('Kayıtlı Google anahtarının yerine bu bağlantıdaki geçsin mi?')) return;
+    anahtariDegistir(m[1]); ayarKaydet();
+    $('#anahtarGeldi').hidden = false; ciz(); sekme('yukle');
+}
+const googleSayiYaz = () => { $('#googleSayi').textContent = `Bu ay ${googleSayisi().toLocaleString('tr-TR')} adres${yerSayisi() ? `, ${yerSayisi().toLocaleString('tr-TR')} yer adı` : ''} soruldu.`; };
 function ayarAc() {
     googleSayiYaz();
     $('#cikisAyar').textContent = ayar.cikis ? `${ayar.cikis.ad || 'Seçilen nokta'} (${ayar.cikis.lat.toFixed(5)}, ${ayar.cikis.lng.toFixed(5)})` : 'Seçilmedi';
@@ -956,6 +988,11 @@ function baglan() {
         if (!p.konum) { tost('Adres bulunamadı — haritadan seç'); return; }
         cikisYap(p.konum.lat, p.konum.lng, a, googledan(p)); ayarAc();
     });
+    window.addEventListener('hashchange', anahtarBaglantisi);
+    $('#anahtarTamam').addEventListener('click', () => { $('#anahtarGeldi').hidden = true; });
+    $('#anahtarKopyala').addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(ayar.googleAnahtar); tost('Anahtar kopyalandı'); } catch { ayarAc(); $('#googleAnahtar').focus(); $('#googleAnahtar').select(); tost('Seçili anahtarı kopyala'); }
+    });
     $('#anahtarSina').addEventListener('click', async () => {
         anahtariDegistir($('#googleAnahtar').value.trim()); ayarKaydet();
         if (!ayar.googleAnahtar) { $('#anahtarDurum').textContent = 'Kutu boş.'; return; }
@@ -1008,6 +1045,7 @@ async function ac() {
     siralaDugmesi();
     ciz();
     sekme(gun?.rota ? 'rota' : 'yukle');
+    anahtarBaglantisi();
     if ('serviceWorker' in navigator && window.isSecureContext && !yerel) navigator.serviceWorker.register('sw.js').catch(() => {});   // https ya da localhost
     yerelIste('hazir');
 }
